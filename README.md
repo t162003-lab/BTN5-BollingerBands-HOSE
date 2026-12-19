@@ -39,5 +39,5 @@ Notebook phân tích định lượng (Quant Research) thay thế chiến lượ
 | `HPG` | `14/2` | `-37.16%` | `-49.28%` | `+14.68%` | `+13.39%` | `+44.76%` | `-14.28%` / `-21.38%` |
 | `SSI` | `16/1.5` | `-42.75%` | `-63.15%` | `+10.52%` | `+3.63%` | `+79.88%` | `-24.26%` / `-29.36%` |
 
-- **Năm giảm giá 2022:** BB tối ưu thắng Buy & Hold ở **5/5 mã**.
-- **Năm hồi phục 2023:** BB tối ưu thắng BB mặc định `(20/2)` ở **4/5 mã** (TB `+7.34%` vs `+3.74%`, đồng bộ `100` evals cho cả 5 mã) và giảm Max Drawdown so với Buy & Hold ở **5/5 mã**.
+- **Testing 2023 (ngoài mẫu thật):** **Buy & Hold thắng BB tối ưu về lợi nhuận ở cả 5/5 mã** (TB B&H `+36.13%` vs BB tối ưu `+7.34%` vs BB mặc định `+3.74%`). Tuy nhiên, BB tối ưu vượt BB mặc định `(20/2)` ở **4/5 mã** và **giảm Max Drawdown so với Buy & Hold ở cả 5/5 mã**.
+- **Validation 2022 (kỳ chọn tham số, không phải ngoài mẫu thuần):** BB tối ưu ít lỗ hơn B&H ở `5/5` mã chủ yếu nhờ tỷ lệ nắm giữ tiền mặt cao trong thị trường giảm; ngay trên năm này, BB mặc định `(20/2)` vẫn có lợi nhuận cao hơn BB tối ưu ở `3/5` mã (`FPT, VNM, HPG`).
