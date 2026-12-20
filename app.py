@@ -1,6 +1,8 @@
 """
-Ứng dụng Streamlit thuyết trình chiến lược Bollinger Bands (HOSE 2020–2023).
-Thay thế Slide tĩnh bằng Dashboard tương tác trực tiếp, đồng bộ 100% với BTN5_BollingerBands.ipynb.
+Ứng dụng Streamlit thuyết trình Chiến lược Đầu tư Combined:
+  BOLLINGER BANDS + ADX(14) & DANH MỤC TOP 5 HOSE (MINIMUM VARIANCE)
+Thay thế Slide tĩnh — trực quan hóa cả Tư duy Chiến lược (Strategy Blueprint + Live X-Ray)
+lẫn Kết quả & Kiểm định Ngoài mẫu (đồng bộ 100% với Nhóm_5_Chỉ_báo_BollingerBands.ipynb).
 """
 
 from __future__ import annotations
@@ -21,11 +23,11 @@ if _APP_DIR not in sys.path:
 import bb_engine as eng
 
 # ============================================================
-# CẤU HÌNH TRANG & CSS TRÌNH CHIẾU (SÁNG, DỄ ĐỌC TRÊN MÁY CHIẾU)
+# CẤU HÌNH TRANG & CSS TRÌNH CHIẾU (SÁNG, SẮC NÉT TRÊN MÁY CHIẾU)
 # ============================================================
 st.set_page_config(
-    page_title="Bollinger Bands Quant Dashboard – HOSE (2020–2023)",
-    page_icon="📈",
+    page_title="BB + ADX & Top-5 HOSE Portfolio Strategy Dashboard",
+    page_icon="🧭",
     layout="wide",
     initial_sidebar_state="expanded",
 )
@@ -33,24 +35,47 @@ st.set_page_config(
 st.markdown(
     """
     <style>
-    .block-container { padding-top: 1.4rem; padding-bottom: 2.5rem; }
-    [data-testid="stMetricValue"] { font-size: 1.55rem; font-weight: 700; }
-    [data-testid="stMetricLabel"] { font-size: 0.92rem; font-weight: 600; color: #34495E; }
+    .block-container { padding-top: 1.3rem; padding-bottom: 2.5rem; }
+    [data-testid="stMetricValue"] { font-size: 1.48rem; font-weight: 700; }
+    [data-testid="stMetricLabel"] { font-size: 0.90rem; font-weight: 600; color: #34495E; }
     .hero-box {
-        background: linear-gradient(135deg, #1B4F72 0%, #2874A6 100%);
+        background: linear-gradient(135deg, #154360 0%, #1F618D 55%, #2471A3 100%);
         color: white;
-        padding: 1.15rem 1.4rem;
+        padding: 1.15rem 1.45rem;
         border-radius: 10px;
         margin-bottom: 1rem;
     }
     .hero-box h2 { margin: 0 0 0.25rem 0; color: white; font-size: 1.45rem; }
-    .hero-box p { margin: 0; color: #EBF5FB; font-size: 0.96rem; }
-    .takeaway-card {
-        background-color: #F4F6F9;
-        border-left: 4px solid #1B4F72;
-        padding: 0.85rem 1.05rem;
+    .hero-box p { margin: 0; color: #EBF5FB; font-size: 0.95rem; }
+    .step-card {
+        background: #F8FAFC;
+        border: 1px solid #D6EAF8;
+        border-top: 4px solid #1B4F72;
+        border-radius: 8px;
+        padding: 0.9rem 1rem;
+        height: 100%;
+    }
+    .step-card h4 { margin: 0 0 0.4rem 0; color: #154360; font-size: 1.02rem; }
+    .step-card p, .step-card li { font-size: 0.90rem; color: #2C3E50; margin-bottom: 0.25rem; }
+    .rule-banner {
+        background: #FEF9E7;
+        border-left: 4px solid #D4AC0D;
+        padding: 0.8rem 1rem;
         border-radius: 6px;
-        margin-bottom: 0.6rem;
+        margin: 0.5rem 0 0.9rem 0;
+        font-size: 0.92rem;
+    }
+    .strategy-pill {
+        display: inline-block;
+        background: #EBF5FB;
+        color: #154360;
+        border: 1px solid #AED6F1;
+        border-radius: 999px;
+        padding: 0.2rem 0.7rem;
+        font-size: 0.82rem;
+        font-weight: 600;
+        margin-right: 0.35rem;
+        margin-bottom: 0.3rem;
     }
     </style>
     """,
@@ -59,149 +84,108 @@ st.markdown(
 
 
 # ============================================================
-# HÀM CACHE DỮ LIỆU & TÍNH TOÁN (PHẢN HỒI TỨC THÌ KHI THUYẾT TRÌNH)
+# CACHE TẢI DỮ LIỆU & TÍNH TOÁN
 # ============================================================
-@st.cache_data(show_spinner="Đang tải dữ liệu lịch sử HOSE (2020–2023)...")
-def cached_load_data():
+@st.cache_data(show_spinner="Đang chuẩn hóa dữ liệu toàn thị trường HOSE (99 mã + VNINDEX)...")
+def cached_market(use_adjusted: bool):
     df_full, date_fmt, src = eng.load_raw_data()
-    tickers = eng.list_available_tickers(df_full, min_rows=400)
-    return df_full, date_fmt, src, tickers
+    panel, mkt, vnindex = eng.build_panel_and_market(df_full, date_fmt, use_adjusted_price=use_adjusted)
+    return panel, mkt, vnindex, src
 
 
 @st.cache_data(show_spinner=False)
-def cached_prepare_stock(ticker: str, use_adjusted: bool):
-    df_full, date_fmt, _, _ = cached_load_data()
-    return eng.prepare_stock_data(
-        df_full,
-        ticker=ticker,
-        use_adjusted_price=use_adjusted,
-        date_format=date_fmt,
-        invalid_ohlc="drop",
-    )
-
-
-@st.cache_data(show_spinner="Đang chạy tối ưu Hyperopt TPE & chọn tham số trên Validation...")
-def cached_optimize_and_validate(
-    ticker: str,
-    use_adjusted: bool,
-    commission: float,
-    fitness: str,
-    max_evals: int,
-    cash: float,
-    rf_annual: float,
-):
-    df = cached_prepare_stock(ticker, use_adjusted)
-    best_train, trials_df = eng.optimize_params(
-        df,
-        *eng.TRAIN_PERIOD,
-        max_evals=max_evals,
-        seed=eng.SEED,
-        fitness=fitness,
-        min_trades=eng.MIN_TRADES,
-        cash=cash,
-        commission=commission,
-        rf_annual=rf_annual,
-    )
-    if best_train is None:
-        return None, dict(eng.BB_DEFAULT), trials_df, pd.DataFrame(), "Không có bộ hợp lệ trên Training."
-    final_params, valid_cands, note = eng.select_on_validation(
-        df,
-        trials_df,
-        top_k=eng.TOP_K_VALID,
-        valid_period=eng.VALID_PERIOD,
-        fitness=fitness,
-        min_trades=eng.MIN_TRADES_VALID,
-        cash=cash,
-        commission=commission,
-        rf_annual=rf_annual,
-    )
-    return best_train, final_params, trials_df, valid_cands, note
-
-
-@st.cache_data(show_spinner="Đang quét toàn bộ 234 tổ hợp Full Grid Search trên Training...")
-def cached_full_grid(
-    ticker: str,
-    use_adjusted: bool,
-    commission: float,
-    fitness: str,
-    cash: float,
-    rf_annual: float,
-):
-    df = cached_prepare_stock(ticker, use_adjusted)
-    return eng.run_full_grid_search(
-        df,
-        *eng.TRAIN_PERIOD,
-        fitness=fitness,
-        min_trades=eng.MIN_TRADES,
-        cash=cash,
-        commission=commission,
-        rf_annual=rf_annual,
-    )
-
-
-@st.cache_data(show_spinner="Đang chạy Walk-Forward Optimization (6 folds)...")
-def cached_walk_forward(
-    ticker: str,
-    use_adjusted: bool,
-    commission: float,
-    fitness: str,
-    cash: float,
-    rf_annual: float,
-):
-    df = cached_prepare_stock(ticker, use_adjusted)
-    return eng.walk_forward(
-        df,
-        cash=cash,
-        commission=commission,
-        fitness=fitness,
-        rf_annual=rf_annual,
-    )
-
-
-@st.cache_data(show_spinner="Đang chạy đối chứng chéo 5 mã HOSE (ACB, FPT, VNM, HPG, SSI)...")
-def cached_multi_ticker(
-    use_adjusted: bool,
-    commission: float,
-    fitness: str,
-    cash: float,
-    rf_annual: float,
-):
-    df_full, date_fmt, _, _ = cached_load_data()
-    return eng.benchmark_multi_tickers(
-        df_full,
-        date_format=date_fmt,
-        tickers=eng.BENCHMARK_TICKERS,
-        use_adjusted_price=use_adjusted,
-        max_evals=eng.MAX_EVALS_MULTI,
-        seed=eng.SEED,
-        fitness=fitness,
-        cash=cash,
-        commission=commission,
-        rf_annual=rf_annual,
-    )
-
-
-@st.cache_data(show_spinner=False)
-def cached_fee_and_param_sens(
-    ticker: str,
+def cached_portfolio_suite(
     use_adjusted: bool,
     bb_window: int,
     bb_std: float,
+    adx_threshold: int,
+    w_bb: float,
+    top_n: int,
+    max_w: float,
+    liq_drop_pct: int,
     commission: float,
-    cash: float,
     rf_annual: float,
 ):
-    df = cached_prepare_stock(ticker, use_adjusted)
-    params = {"bb_window": bb_window, "bb_std": bb_std}
-    fee_df = eng.run_fee_sensitivity(df, params, cash=cash, rf_annual=rf_annual)
-    sens_df = eng.run_param_sensitivity(
-        df, params, cash=cash, commission=commission, rf_annual=rf_annual
+    _, mkt, vnindex, _ = cached_market(use_adjusted)
+    cfg_bb = {"bb_window": bb_window, "bb_std": bb_std, "adx_threshold": adx_threshold, "w_bb": w_bb}
+    cfg_rm = dict(eng.RM_BEST_CFG)
+
+    curves, logs = {}, {}
+    for p_name, (s, e) in eng.PERIODS.items():
+        curves[(p_name, eng.BB_LABEL)], logs[(p_name, eng.BB_LABEL)] = eng.portfolio_backtest(
+            mkt, cfg_bb, s, e, equal=False, commission=commission, top_n=top_n, max_w=max_w, liq_drop_pct=liq_drop_pct
+        )
+        curves[(p_name, eng.EW_LABEL)], logs[(p_name, eng.EW_LABEL)] = eng.portfolio_backtest(
+            mkt, cfg_bb, s, e, equal=True, commission=commission, top_n=top_n, max_w=max_w, liq_drop_pct=liq_drop_pct
+        )
+        curves[(p_name, eng.RM_LABEL)], logs[(p_name, eng.RM_LABEL)] = eng.portfolio_backtest(
+            mkt, cfg_rm, s, e, equal=False, commission=commission, top_n=top_n, max_w=max_w, liq_drop_pct=liq_drop_pct
+        )
+        curves[(p_name, eng.VNI_LABEL)] = eng.buy_and_hold_equity(vnindex.loc[s:e], commission=commission)
+
+    # Chạy thêm toàn kỳ 2020–2023 để lấy lịch sử held từng tháng cho Tab 2 (X-Quang Quyết định)
+    full_eq, full_log = eng.portfolio_backtest(
+        mkt,
+        cfg_bb,
+        eng.TRAIN_PERIOD[0],
+        eng.TEST_PERIOD[1],
+        equal=False,
+        commission=commission,
+        top_n=top_n,
+        max_w=max_w,
+        liq_drop_pct=liq_drop_pct,
     )
-    return fee_df, sens_df
+
+    summary_rows = []
+    for p_name in ["Training", "Validation", "Testing"]:
+        for lbl in [eng.BB_LABEL, eng.EW_LABEL, eng.RM_LABEL, eng.VNI_LABEL]:
+            m = eng.compute_metrics(curves[(p_name, lbl)], initial_capital=eng.CASH, rf_annual=rf_annual)
+            to_val = logs[(p_name, lbl)]["Vòng quay"].mean() * 100 if (p_name, lbl) in logs and not logs[(p_name, lbl)].empty else np.nan
+            summary_rows.append(
+                {
+                    "Giai đoạn": p_name,
+                    "Chiến lược": lbl,
+                    "Equity Final": m["Equity Final"],
+                    "Total Return [%]": m["Total Return [%]"],
+                    "CAGR [%]": m["CAGR [%]"],
+                    "Volatility [%]": m["Volatility (Ann.) [%]"],
+                    "Sharpe": m["Sharpe Ratio"],
+                    "Sortino": m["Sortino Ratio"],
+                    "Max DD [%]": m["Max. Drawdown [%]"],
+                    "Vòng quay TB/tháng [%]": to_val,
+                }
+            )
+    summary_df = pd.DataFrame(summary_rows)
+    return curves, logs, summary_df, full_eq, full_log
+
+
+@st.cache_data(show_spinner="Đang quét Grid Search 44 bộ tham số (32 BB+ADX + 12 RSI+MACD)...")
+def cached_port_grid_search(use_adjusted: bool, commission: float, top_n: int, max_w: float, rf_annual: float):
+    _, mkt, _, _ = cached_market(use_adjusted)
+    best_bb, df_bb = eng.portfolio_grid_search(
+        mkt, eng.PORT_GRID, eng.TRAIN_PERIOD, eng.VALID_PERIOD, commission=commission, top_n=top_n, max_w=max_w, rf_annual=rf_annual
+    )
+    best_rm, df_rm = eng.portfolio_grid_search(
+        mkt, eng.RM_GRID, eng.TRAIN_PERIOD, eng.VALID_PERIOD, commission=commission, top_n=top_n, max_w=max_w, rf_annual=rf_annual
+    )
+    return best_bb, df_bb, best_rm, df_rm
+
+
+@st.cache_data(show_spinner="Đang chạy Walk-Forward 18 tháng (3 giai đoạn, tối ưu lại từng fold)...")
+def cached_port_wfo(use_adjusted: bool, commission: float, top_n: int, max_w: float, rf_annual: float):
+    _, mkt, vnindex, _ = cached_market(use_adjusted)
+    return eng.portfolio_walk_forward(mkt, vnindex, commission=commission, top_n=top_n, max_w=max_w, rf_annual=rf_annual)
+
+
+@st.cache_data(show_spinner="Đang chạy kiểm thử Anti-Lookahead (nhiễu dữ liệu tương lai)...")
+def cached_anti_lookahead(use_adjusted: bool, bb_window: int, bb_std: float, adx_threshold: int, w_bb: float):
+    panel, mkt, _, _ = cached_market(use_adjusted)
+    cfg_bb = {"bb_window": bb_window, "bb_std": bb_std, "adx_threshold": adx_threshold, "w_bb": w_bb}
+    return eng.run_anti_lookahead_test(panel, mkt, cfg_bb, dict(eng.RM_BEST_CFG))
 
 
 # ============================================================
-# TIỆN ÍCH ĐỊNH DẠNG & VẼ BIỂU ĐỒ PLOTLY
+# TIỆN ÍCH ĐỊNH DẠNG & BIỂU ĐỒ PLOTLY
 # ============================================================
 def fmt_pct(v) -> str:
     return "—" if pd.isna(v) else f"{v:+.2f}%"
@@ -215,175 +199,246 @@ def fmt_num(v, digits=2) -> str:
     return f"{v:.{digits}f}"
 
 
-def plot_price_bb_plotly(df_full_stock: pd.DataFrame, run: dict, ticker: str, title: str) -> go.Figure:
-    params = run["params"]
-    bands = eng.compute_bollinger_bands(df_full_stock["Close"], params["bb_window"], params["bb_std"])
-    start_ts, end_ts = run["start"], run["end"]
-    df_p = df_full_stock.loc[start_ts:end_ts]
-    b_p = bands.loc[start_ts:end_ts]
-    trades = run["stats"]["_trades"]
-
+def plot_strategy_architecture_diagram(bb_w: int, bb_k: float, adx_thr: int, w_bb: float, top_n: int, max_w: float) -> go.Figure:
+    """Vẽ sơ đồ kiến trúc 2 tầng của Chiến lược đầu tư Combined (BB+ADX → Top 5 → Min Variance)."""
     fig = go.Figure()
-    # Dải trên & vùng tô nền giữa 2 dải
-    fig.add_trace(
-        go.Scatter(
-            x=b_p.index,
-            y=b_p["BB_Upper"],
-            name=f"Dải trên (+{params['bb_std']:g}σ)",
-            line=dict(color="rgba(231, 76, 60, 0.75)", width=1.3, dash="dot"),
+    boxes = [
+        (0.02, 0.24, 0.56, 0.92, "#EBF5FB", "#1B4F72",
+         "<b>BƯỚC 1: LỌC RỔ 99 MÃ HOSE</b><br>Cuối mỗi tháng T<br>• Đủ 60 phiên lịch sử<br>• Loại 20% thanh khoản thấp nhất"),
+        (0.28, 0.52, 0.56, 0.92, "#FEF9E7", "#B7950B",
+         f"<b>BƯỚC 2: TÍN HIỆU BB + ADX</b><br>• Bật khỏi dải dưới: 0 &lt; %B &lt; 0.5<br>• BB({bb_w}, {bb_k:g}) &amp; ADX(14)<br>• <b>Chặn dao rơi:</b> ADX≥{adx_thr} &amp; −DI&gt;+DI"),
+        (0.56, 0.78, 0.56, 0.92, "#EAFAF1", "#1E8449",
+         f"<b>BƯỚC 3: XẾP HẠNG &amp; GIỮ MÃ</b><br>• Mã cũ chỉ bán khi %B≥1 / ADX xấu<br>• Score = {w_bb:g}·Rank(1−%B) + {1-w_bb:g}·Rank(DI)<br>• Chọn tối đa <b>Top {top_n}</b> (giảm Turnover)"),
+        (0.82, 0.99, 0.56, 0.92, "#F5EEF8", "#7D3C98",
+         f"<b>BƯỚC 4: PHÂN BỔ VỐN</b><br>• <b>Minimum Variance</b><br>• Ledoit–Wolf (60 phiên)<br>• Trần <b>≤ {int(max_w*100)}%/mã</b>, dư → Tiền"),
+        (0.18, 0.82, 0.08, 0.36, "#FDEDEC", "#922B21",
+         "<b>CƠ CHẾ KHỚP LỆNH &amp; QUẢN TRỊ RỦI RO THỰC TẾ (ANTI-LOOKAHEAD)</b><br>"
+         "• Tín hiệu chốt cuối ngày <b>T</b> → Khớp ở <b>Giá mở cửa phiên T+1</b> (phí 0.15%/chiều, tính vốn sau phí bằng giải phương trình Brentq)<br>"
+         "• Kiểm soát thanh khoản đột biến: Mã mới có <code>Volume = 0</code> → không mua (giữ tiền mặt); Mã đang giữ có <code>Volume = 0</code> → hoãn tái cân bằng"),
+    ]
+    for x0, x1, y0, y1, bg, border, txt in boxes:
+        fig.add_shape(
+            type="rect",
+            x0=x0,
+            x1=x1,
+            y0=y0,
+            y1=y1,
+            fillcolor=bg,
+            line=dict(color=border, width=2),
         )
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=b_p.index,
-            y=b_p["BB_Lower"],
-            name=f"Dải dưới (-{params['bb_std']:g}σ)",
-            line=dict(color="rgba(39, 174, 96, 0.75)", width=1.3, dash="dot"),
-            fill="tonexty",
-            fillcolor="rgba(52, 152, 219, 0.08)",
-        )
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=b_p.index,
-            y=b_p["BB_Middle"],
-            name=f"SMA {params['bb_window']} (Đường giữa)",
-            line=dict(color="#F39C12", width=1.4, dash="dash"),
-        )
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=df_p.index,
-            y=df_p["Close"],
-            name=f"Giá đóng cửa ({ticker})",
-            line=dict(color="#1B4F72", width=2.0),
-        )
-    )
-
-    if len(trades):
-        fig.add_trace(
-            go.Scatter(
-                x=trades["EntryTime"],
-                y=trades["EntryPrice"],
-                mode="markers",
-                name="Mua (Khớp mở cửa t+1)",
-                marker=dict(symbol="triangle-up", size=12, color="#1E8449", line=dict(width=1, color="white")),
-                customdata=np.stack([trades["ReturnPct"] * 100, trades["PnL"]], axis=-1),
-                hovertemplate="<b>MUA</b><br>Ngày: %{x|%Y-%m-%d}<br>Giá khớp: %{y:.2f}<br>Lãi/Lỗ lệnh: %{customdata[0]:+.2f}%<extra></extra>",
-            )
-        )
-        fig.add_trace(
-            go.Scatter(
-                x=trades["ExitTime"],
-                y=trades["ExitPrice"],
-                mode="markers",
-                name="Bán (Đóng vị thế)",
-                marker=dict(symbol="triangle-down", size=12, color="#C0392B", line=dict(width=1, color="white")),
-                customdata=np.stack([trades["ReturnPct"] * 100, trades["PnL"]], axis=-1),
-                hovertemplate="<b>BÁN</b><br>Ngày: %{x|%Y-%m-%d}<br>Giá khớp: %{y:.2f}<br>Lãi/Lỗ lệnh: %{customdata[0]:+.2f}%<extra></extra>",
-            )
+        fig.add_annotation(
+            x=(x0 + x1) / 2,
+            y=(y0 + y1) / 2,
+            text=txt,
+            showarrow=False,
+            font=dict(size=11.5, color="#1C2833"),
+            align="center",
         )
 
+    # Mũi tên nối ngang giữa 4 bước
+    for x_start, x_end in [(0.24, 0.28), (0.52, 0.56), (0.78, 0.82)]:
+        fig.add_annotation(
+            x=x_end,
+            y=0.74,
+            ax=x_start,
+            ay=0.74,
+            xref="x",
+            yref="y",
+            axref="x",
+            ayref="y",
+            showarrow=True,
+            arrowhead=3,
+            arrowsize=1.3,
+            arrowwidth=2.2,
+            arrowcolor="#1B4F72",
+        )
+    # Mũi tên xuống khối khớp lệnh
+    fig.add_annotation(
+        x=0.50,
+        y=0.36,
+        ax=0.90,
+        ay=0.56,
+        xref="x",
+        yref="y",
+        axref="x",
+        ayref="y",
+        showarrow=True,
+        arrowhead=3,
+        arrowsize=1.2,
+        arrowwidth=1.8,
+        arrowcolor="#922B21",
+    )
+
+    fig.update_xaxes(range=[0, 1], visible=False)
+    fig.update_yaxes(range=[0, 1], visible=False)
     fig.update_layout(
-        title=title,
-        xaxis_title="Ngày giao dịch",
-        yaxis_title="Giá cổ phiếu",
+        height=310,
+        margin=dict(l=5, r=5, t=10, b=5),
+        plot_bgcolor="white",
+        paper_bgcolor="white",
+    )
+    return fig
+
+
+def plot_bb_adx_stock_chart(
+    df_stock: pd.DataFrame,
+    params_adx: dict,
+    run_adx: dict | None,
+    ticker: str,
+    start_ts,
+    end_ts,
+    title: str,
+) -> go.Figure:
+    """Biểu đồ 2 tầng đồng bộ: Tầng 1 Giá + BB + Điểm Mua/Bán & Điểm bị ADX chặn; Tầng 2 ADX(14), +DI, −DI."""
+    sig_df = eng.explain_single_stock_signals(df_stock, params_adx).loc[start_ts:end_ts]
+    thr = float(params_adx["adx_threshold"])
+
+    fig = make_subplots(
+        rows=2,
+        cols=1,
+        shared_xaxes=True,
+        vertical_spacing=0.07,
+        row_heights=[0.66, 0.34],
+        subplot_titles=(title, f"Bộ lọc xu hướng ADX(14), +DI, −DI (Vùng đỏ = ADX ≥ {thr:g} & −DI > +DI → Chặn mua / Cắt lỗ)"),
+    )
+
+    # Tô vùng đỏ những ngày có StrongDown ở cả 2 tầng
+    sd = sig_df["StrongDown"].fillna(False)
+    in_seg = False
+    seg_start = None
+    for dt, flag in sd.items():
+        if flag and not in_seg:
+            in_seg = True
+            seg_start = dt
+        elif not flag and in_seg:
+            fig.add_vrect(x0=seg_start, x1=dt, fillcolor="rgba(231, 76, 60, 0.12)", line_width=0, row="all", col=1)
+            in_seg = False
+    if in_seg and seg_start is not None:
+        fig.add_vrect(x0=seg_start, x1=sig_df.index[-1], fillcolor="rgba(231, 76, 60, 0.12)", line_width=0, row="all", col=1)
+
+    # Tầng 1: Giá + BB
+    fig.add_trace(
+        go.Scatter(x=sig_df.index, y=sig_df["BB_Upper"], name="Dải trên BB", line=dict(color="rgba(231,76,60,0.7)", width=1.2, dash="dot")),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(
+            x=sig_df.index,
+            y=sig_df["BB_Lower"],
+            name="Dải dưới BB",
+            line=dict(color="rgba(39,174,96,0.7)", width=1.2, dash="dot"),
+            fill="tonexty",
+            fillcolor="rgba(52,152,219,0.07)",
+        ),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(x=sig_df.index, y=sig_df["BB_Middle"], name=f"SMA {params_adx['bb_window']}", line=dict(color="#F39C12", width=1.3, dash="dash")),
+        row=1,
+        col=1,
+    )
+    fig.add_trace(
+        go.Scatter(x=sig_df.index, y=sig_df["Close"], name=f"Giá {ticker}", line=dict(color="#154360", width=2.0)),
+        row=1,
+        col=1,
+    )
+
+    # Điểm BB thuần muốn mua nhưng bị ADX chặn lại
+    blocked = sig_df[sig_df["ADX_Blocked_Buy"]]
+    if not blocked.empty:
+        fig.add_trace(
+            go.Scatter(
+                x=blocked.index,
+                y=blocked["Close"],
+                mode="markers",
+                name="⛔ BB muốn mua nhưng ADX chặn",
+                marker=dict(symbol="x", size=12, color="#C0392B", line=dict(width=2, color="#922B21")),
+            ),
+            row=1,
+            col=1,
+        )
+
+    if run_adx is not None:
+        trades = run_adx["stats"]["_trades"]
+        if len(trades):
+            fig.add_trace(
+                go.Scatter(
+                    x=trades["EntryTime"],
+                    y=trades["EntryPrice"],
+                    mode="markers",
+                    name="▲ Mua (BB+ADX)",
+                    marker=dict(symbol="triangle-up", size=12, color="#1E8449", line=dict(width=1, color="white")),
+                ),
+                row=1,
+                col=1,
+            )
+            fig.add_trace(
+                go.Scatter(
+                    x=trades["ExitTime"],
+                    y=trades["ExitPrice"],
+                    mode="markers",
+                    name="▼ Bán (Chốt lời / Cắt lỗ ADX)",
+                    marker=dict(symbol="triangle-down", size=12, color="#C0392B", line=dict(width=1, color="white")),
+                ),
+                row=1,
+                col=1,
+            )
+
+    # Tầng 2: ADX, +DI, -DI
+    fig.add_trace(go.Scatter(x=sig_df.index, y=sig_df["ADX"], name="ADX(14)", line=dict(color="#1C2833", width=2.0)), row=2, col=1)
+    fig.add_trace(go.Scatter(x=sig_df.index, y=sig_df["+DI"], name="+DI (Lực tăng)", line=dict(color="#27AE60", width=1.4)), row=2, col=1)
+    fig.add_trace(go.Scatter(x=sig_df.index, y=sig_df["-DI"], name="−DI (Lực giảm)", line=dict(color="#E74C3C", width=1.4)), row=2, col=1)
+    fig.add_hline(y=thr, line_dash="dash", line_color="#922B21", annotation_text=f"Ngưỡng ADX = {thr:g}", row=2, col=1)
+
+    fig.update_yaxes(title_text="Giá", row=1, col=1)
+    fig.update_yaxes(title_text="ADX / DI", row=2, col=1)
+    fig.update_layout(
+        height=580,
         hovermode="x unified",
-        height=520,
-        margin=dict(l=20, r=20, t=55, b=20),
-        legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0),
+        margin=dict(l=20, r=20, t=50, b=20),
+        legend=dict(orientation="h", yanchor="bottom", y=1.03, xanchor="left", x=0),
         template="plotly_white",
     )
     return fig
 
 
-def plot_equity_drawdown_plotly(
-    run_sel: dict,
-    run_def: dict,
-    cash: float,
-    commission: float,
-    label_sel: str,
-    period_title: str,
-) -> go.Figure:
-    eq_sel = run_sel["stats"]["_equity_curve"]["Equity"]
-    eq_def = run_def["stats"]["_equity_curve"]["Equity"]
-    eq_bh = eng.buy_and_hold_equity(run_sel["data"]["Close"], cash=cash, commission=commission)
-
-    dd_sel = eng.compute_drawdown_series(eq_sel, cash)
-    dd_def = eng.compute_drawdown_series(eq_def, cash)
-    dd_bh = eng.compute_drawdown_series(eq_bh, cash)
-
+def plot_portfolio_equity_drawdown(curves_period: dict[str, pd.Series], title: str) -> go.Figure:
+    styles = {
+        eng.BB_LABEL: ("#1E8449", 2.6, "solid"),
+        eng.EW_LABEL: ("#2E86C1", 2.0, "dot"),
+        eng.RM_LABEL: ("#D35400", 2.0, "dashdot"),
+        eng.VNI_LABEL: ("#566573", 2.0, "dash"),
+    }
     fig = make_subplots(
         rows=2,
         cols=1,
         shared_xaxes=True,
         vertical_spacing=0.08,
         row_heights=[0.62, 0.38],
-        subplot_titles=(f"Tăng trưởng vốn (Equity Curve) – {period_title}", "Mức sụt giảm tài khoản (Drawdown %)"),
+        subplot_titles=(f"Tăng trưởng vốn (Gốc = 100) – {title}", "Mức sụt giảm tài khoản (Drawdown %)"),
     )
-
-    # Equity
-    fig.add_trace(
-        go.Scatter(x=eq_sel.index, y=eq_sel, name=label_sel, line=dict(color="#1E8449", width=2.4)),
-        row=1,
-        col=1,
-    )
-    fig.add_trace(
-        go.Scatter(x=eq_def.index, y=eq_def, name="BB mặc định (20, 2.0)", line=dict(color="#8E44AD", width=1.8, dash="dot")),
-        row=1,
-        col=1,
-    )
-    fig.add_trace(
-        go.Scatter(x=eq_bh.index, y=eq_bh, name="Buy & Hold", line=dict(color="#566573", width=2.0, dash="dash")),
-        row=1,
-        col=1,
-    )
-    fig.add_hline(y=cash, line_width=1, line_dash="dot", line_color="#ABB2B9", row=1, col=1)
-
-    # Drawdown
-    fig.add_trace(
-        go.Scatter(
-            x=dd_sel.index,
-            y=dd_sel,
-            name=f"DD {label_sel}",
-            line=dict(color="#1E8449", width=1.8),
-            fill="tozeroy",
-            fillcolor="rgba(30, 132, 73, 0.14)",
-            showlegend=False,
-        ),
-        row=2,
-        col=1,
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=dd_def.index,
-            y=dd_def,
-            name="DD BB(20, 2.0)",
-            line=dict(color="#8E44AD", width=1.3, dash="dot"),
-            showlegend=False,
-        ),
-        row=2,
-        col=1,
-    )
-    fig.add_trace(
-        go.Scatter(
-            x=dd_bh.index,
-            y=dd_bh,
-            name="DD Buy & Hold",
-            line=dict(color="#C0392B", width=1.8, dash="dash"),
-            fill="tozeroy",
-            fillcolor="rgba(192, 57, 43, 0.10)",
-            showlegend=False,
-        ),
-        row=2,
-        col=1,
-    )
-
-    fig.update_yaxes(title_text="Giá trị tài khoản", row=1, col=1)
+    for lbl, eq in curves_period.items():
+        clr, wd, dsh = styles.get(lbl, ("#333", 2.0, "solid"))
+        norm_eq = eq / eng.CASH * 100.0
+        dd = eng.compute_drawdown_series(eq, eng.CASH)
+        fig.add_trace(
+            go.Scatter(x=norm_eq.index, y=norm_eq, name=lbl, line=dict(color=clr, width=wd, dash=dsh)),
+            row=1,
+            col=1,
+        )
+        fig.add_trace(
+            go.Scatter(x=dd.index, y=dd, name=f"DD {lbl}", line=dict(color=clr, width=1.6, dash=dsh), showlegend=False),
+            row=2,
+            col=1,
+        )
+    fig.add_hline(y=100, line_dash="dot", line_color="#ABB2B9", row=1, col=1)
+    fig.update_yaxes(title_text="Chỉ số vốn (Gốc=100)", row=1, col=1)
     fig.update_yaxes(title_text="Drawdown (%)", row=2, col=1)
     fig.update_layout(
-        hovermode="x unified",
         height=560,
+        hovermode="x unified",
         margin=dict(l=20, r=20, t=50, b=20),
         legend=dict(orientation="h", yanchor="bottom", y=1.04, xanchor="left", x=0),
         template="plotly_white",
@@ -391,260 +446,390 @@ def plot_equity_drawdown_plotly(
     return fig
 
 
-def plot_heatmap_plotly(
-    df_grid: pd.DataFrame,
-    value_col: str,
-    title: str,
-    z_label: str,
-    highlight_points: list[tuple[int, float, str, str]] | None = None,
-) -> go.Figure:
-    w_lo, w_hi, w_st = eng.SEARCH_SPACE_CFG["bb_window"]
-    s_lo, s_hi, s_st = eng.SEARCH_SPACE_CFG["bb_std"]
-    windows = list(range(w_lo, w_hi + 1, w_st))
-    stds = list(np.round(np.arange(s_lo, s_hi + s_st / 2, s_st), 6))
-
-    valid_df = df_grid[df_grid["valid"]] if "valid" in df_grid.columns else df_grid
-    pv = valid_df.pivot_table(index="bb_std", columns="bb_window", values=value_col, aggfunc="mean")
-    if set(pv.index).issubset(set(stds)) and len(pv.columns) > 6:
-        pv = pv.reindex(index=stds, columns=windows)
-    else:
-        pv = pv.sort_index(axis=0).sort_index(axis=1)
-
-    z = pv.to_numpy(dtype=float)
-    text = np.where(np.isnan(z), "×", np.vectorize(lambda x: f"{x:.2f}")(np.nan_to_num(z)))
-
-    fig = go.Figure(
-        data=go.Heatmap(
-            z=z,
-            x=[str(c) for c in pv.columns],
-            y=[f"{r:g}" for r in pv.index],
-            text=text,
-            texttemplate="%{text}",
-            textfont={"size": 10},
-            colorscale="RdYlGn",
-            colorbar=dict(title=z_label),
-            hovertemplate="bb_window: %{x}<br>bb_std: %{y}<br>" + z_label + ": %{z:.3f}<extra></extra>",
-        )
-    )
-
-    if highlight_points:
-        for w_pt, k_pt, lbl, clr in highlight_points:
-            if w_pt in list(pv.columns) and round(k_pt, 6) in [round(float(y), 6) for y in pv.index]:
-                fig.add_trace(
-                    go.Scatter(
-                        x=[str(w_pt)],
-                        y=[f"{k_pt:g}"],
-                        mode="markers+text",
-                        name=lbl,
-                        marker=dict(symbol="star", size=18, color=clr, line=dict(color="black", width=1.5)),
-                        text=[lbl],
-                        textposition="top center",
-                    )
-                )
-
-    fig.update_layout(
-        title=title,
-        xaxis_title="bb_window (n – số phiên)",
-        yaxis_title="bb_std (k – hệ số độ lệch chuẩn)",
-        height=440,
-        margin=dict(l=20, r=20, t=55, b=20),
-        template="plotly_white",
-    )
-    return fig
-
-
 # ============================================================
-# TẢI DỮ LIỆU & THANH ĐIỀU KHIỂN SIDEBAR
+# SIDEBAR ĐIỀU KHIỂN THAM SỐ CHIẾN LƯỢC COMBINED
 # ============================================================
-df_full, date_fmt, data_src, all_tickers = cached_load_data()
+panel, mkt, vnindex, data_src = cached_market(use_adjusted=True)
 
 with st.sidebar:
-    st.markdown("### 🎛️ Bảng điều khiển chiến lược")
-    st.caption("Đổi mã hoặc tham số trực tiếp khi thuyết trình — biểu đồ tự cập nhật tức thì.")
-
-    # Đưa 5 mã đối chứng lên đầu danh sách cho dễ bấm
-    ordered_tickers = [t for t in eng.BENCHMARK_TICKERS if t in all_tickers] + [
-        t for t in all_tickers if t not in eng.BENCHMARK_TICKERS
-    ]
-    ticker = st.selectbox(
-        "1. Mã cổ phiếu (HOSE)",
-        options=ordered_tickers,
-        index=ordered_tickers.index("ACB") if "ACB" in ordered_tickers else 0,
-        help="5 mã đầu là rổ đối chứng đa trạng thái thị trường trong bài nghiên cứu.",
-    )
-
-    preset = st.radio(
-        "2. Bộ tham số Bollinger Bands",
-        options=[
-            "BB Tối ưu Validation (24, 1.25)",
-            "BB Mặc định sách giáo khoa (20, 2.0)",
-            "Tự động tối ưu theo mã đang chọn",
-            "Tự chỉnh thủ công (Custom)",
-        ],
-        index=0,
-    )
-
-    st.divider()
-    st.markdown("**3. Giả định thị trường**")
-    commission_pct = st.slider(
-        "Phí giao dịch mỗi chiều (%)",
-        min_value=0.0,
-        max_value=0.50,
-        value=0.15,
-        step=0.05,
-        format="%.2f%%",
-    )
-    commission = commission_pct / 100.0
+    st.markdown("### 🧭 Điều khiển Chiến lược Combined")
+    st.caption("Mặc định khớp 100% bộ tham số tối ưu trong Notebook Bước 13; kéo để kiểm chứng trực tiếp trước thầy.")
 
     use_adjusted = st.toggle("Dùng giá điều chỉnh (adj_*)", value=True)
-    fitness = st.selectbox(
-        "Tiêu chí tối ưu Hyperopt",
-        options=["sharpe", "return"],
-        format_func=lambda x: "Sharpe Ratio (Hiệu quả theo rủi ro)" if x == "sharpe" else "Total Return (%)",
-    )
-    rf_pct = st.number_input("Lãi suất phi rủi ro năm (%)", min_value=0.0, max_value=10.0, value=0.0, step=0.5)
-    rf_annual = rf_pct / 100.0
-    cash = eng.CASH
+    if not use_adjusted:
+        panel, mkt, vnindex, data_src = cached_market(use_adjusted=False)
 
-    # Xác định tham số hiện hành
-    if preset == "BB Tối ưu Validation (24, 1.25)":
-        sel_window, sel_std = 24, 1.25
-        strategy_tag = "BB Tối ưu (24, 1.25)"
-    elif preset == "BB Mặc định sách giáo khoa (20, 2.0)":
-        sel_window, sel_std = 20, 2.0
-        strategy_tag = "BB Mặc định (20, 2.0)"
-    elif preset == "Tự động tối ưu theo mã đang chọn":
-        _, auto_final, _, _, _ = cached_optimize_and_validate(
-            ticker, use_adjusted, commission, fitness, eng.MAX_EVALS, cash, rf_annual
-        )
-        sel_window = int(auto_final["bb_window"])
-        sel_std = float(auto_final["bb_std"])
-        strategy_tag = f"BB Tối ưu {ticker} ({sel_window}, {sel_std:g})"
+    st.markdown("**1. Tham số Danh mục Top 5 (`BB + ADX`)**")
+    port_preset = st.radio(
+        "Chế độ tham số Danh mục",
+        ["Tối ưu Bước 13 (BB 20/1.0, ADX≥45, w=1.0)", "Tự chỉnh thủ công (Custom)"],
+        index=0,
+    )
+    if port_preset.startswith("Tối ưu"):
+        p_bb_w, p_bb_k, p_adx_thr, p_w_bb = 20, 1.0, 45, 1.0
+        p_top_n, p_max_w, p_liq_drop = 5, 0.30, 20
     else:
-        sel_window = st.slider("bb_window (n – số phiên SMA)", 10, 60, 24, step=2)
-        sel_std = st.slider("bb_std (k – độ lệch chuẩn)", 1.0, 3.0, 1.25, step=0.25)
-        strategy_tag = f"BB Custom ({sel_window}, {sel_std:g})"
+        p_bb_w = st.select_slider("bb_window (n)", options=[14, 18, 20, 24, 26, 30], value=20)
+        p_bb_k = st.select_slider("bb_std (k)", options=[1.0, 1.25, 1.5, 2.0, 2.5], value=1.0)
+        p_adx_thr = st.slider("Ngưỡng ADX giảm mạnh", 15, 60, 45, step=5)
+        p_w_bb = st.slider("Trọng số BB (w_bb)", 0.0, 1.0, 1.0, step=0.1, help="1.0 = thuần %B; 0.5 = 50% BB + 50% (+DI − −DI)")
+        p_top_n = st.slider("Số mã tối đa (Top N)", 3, 10, 5, step=1)
+        p_max_w = st.slider("Trần tỷ trọng mỗi mã (%)", 20, 50, 30, step=5) / 100.0
+        p_liq_drop = st.slider("Loại % thanh khoản thấp nhất", 0, 40, 20, step=5)
 
-    selected_params = {"bb_window": sel_window, "bb_std": sel_std}
+    st.divider()
+    st.markdown("**2. Tham số Đơn mã (`ACB` – `BB + ADX`)**")
+    single_ticker = st.selectbox(
+        "Mã đơn lẻ so sánh ở Tab 3",
+        options=["ACB", "FPT", "VNM", "HPG", "SSI"] + [t for t in sorted(panel.keys()) if t not in ("ACB", "FPT", "VNM", "HPG", "SSI")],
+        index=0,
+    )
+    c_s1, c_s2 = st.columns(2)
+    with c_s1:
+        s_bb_w = st.number_input("BB window", min_value=10, max_value=60, value=18, step=2)
+    with c_s2:
+        s_bb_k = st.number_input("BB std", min_value=1.0, max_value=3.0, value=1.25, step=0.25)
+    s_adx_thr = st.slider("ADX chặn giảm (đơn mã)", 15, 55, 35, step=5)
+
+    st.divider()
+    st.markdown("**3. Chi phí & Giả định**")
+    commission_pct = st.slider("Phí giao dịch mỗi chiều (%)", 0.0, 0.50, 0.15, step=0.05, format="%.2f%%")
+    commission = commission_pct / 100.0
+    rf_annual = st.number_input("Lãi suất phi rủi ro năm (%)", 0.0, 10.0, 0.0, step=0.5) / 100.0
+
     st.info(
-        f"**Đang chạy:** `{ticker}` | **`BB({sel_window}, {sel_std:g})`**\n\n"
-        f"Phí: `{commission_pct:.2f}%/chiều` | Khớp lệnh: `Mở cửa t+1` | Long Only"
+        f"**Danh mục Top {p_top_n}:** `BB({p_bb_w}, {p_bb_k:g})` | `ADX≥{p_adx_thr}` | `w_bb={p_w_bb:g}` | Trần `{int(p_max_w*100)}%`\n\n"
+        f"**Đơn mã {single_ticker}:** `BB({int(s_bb_w)}, {s_bb_k:g})` + `ADX≥{s_adx_thr}`"
     )
 
-# ============================================================
-# CHẠY BACKTEST 3 KỲ CHO BỘ THAM SỐ ĐANG CHỌN & MẶC ĐỊNH
-# ============================================================
-df_stock = cached_prepare_stock(ticker, use_adjusted)
-
-runs_sel = {}
-runs_def = {}
-eval_sel = {}
-eval_def = {}
-
-for p_name, (p_start, p_end) in eng.PERIODS.items():
-    r_s = eng.run_strategy_on_period(df_stock, selected_params, p_start, p_end, cash=cash, commission=commission)
-    r_d = eng.run_strategy_on_period(df_stock, eng.BB_DEFAULT, p_start, p_end, cash=cash, commission=commission)
-    runs_sel[p_name] = r_s
-    runs_def[p_name] = r_d
-    eval_sel[p_name] = eng.evaluate_run(r_s, cash=cash, commission=commission, rf_annual=rf_annual)
-    eval_def[p_name] = eng.evaluate_run(r_d, cash=cash, commission=commission, rf_annual=rf_annual)
+# Chạy bộ danh mục cho cấu hình hiện tại (rất nhanh ~0.6s và có cache)
+port_curves, port_logs, port_summary_df, full_port_eq, full_port_log = cached_portfolio_suite(
+    use_adjusted, int(p_bb_w), float(p_bb_k), int(p_adx_thr), float(p_w_bb), int(p_top_n), float(p_max_w), int(p_liq_drop), commission, rf_annual
+)
 
 # ============================================================
-# HEADER CHÍNH (THAY SLIDE TIÊU ĐỀ)
+# HERO HEADER
 # ============================================================
 st.markdown(
     f"""
     <div class="hero-box">
-        <h2>📈 Kiểm định & Tối ưu Chiến lược Bollinger Bands trên HOSE (2020–2023)</h2>
-        <p>Mã phân tích: <b>{ticker}</b> &nbsp;|&nbsp; Chiến lược đang chiếu: <b>{strategy_tag}</b> &nbsp;|&nbsp;
-        Nguyên tắc: <b>Mean Reversion (Long Only)</b> &nbsp;|&nbsp; Phí: <b>{commission_pct:.2f}%/chiều</b></p>
+        <h2>🧭 Chiến lược Đầu tư Combined: Bollinger Bands + ADX(14) &amp; Danh mục Top {p_top_n} HOSE</h2>
+        <p>Rổ <b>{len(panel)} mã HOSE</b> (2020–2023) &nbsp;|&nbsp; Tín hiệu: <b>Mean Reversion + Bộ lọc xu hướng ADX</b> &nbsp;|&nbsp;
+        Phân bổ: <b>Minimum Variance (Ledoit–Wolf, trần {int(p_max_w*100)}%)</b> &nbsp;|&nbsp; Đối chứng: <b>RSI+MACD &amp; VNINDEX</b></p>
     </div>
     """,
     unsafe_allow_html=True,
 )
 
 # ============================================================
-# 6 TAB THUYẾT TRÌNH TƯƠNG TÁC
+# 6 TAB THUYẾT TRÌNH (TỪ CHIẾN LƯỢC → X-QUANG → KẾT QUẢ & KIỂM ĐỊNH)
 # ============================================================
 tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
     [
-        "1️⃣ Tổng quan & KPI",
-        "2️⃣ Giá & Tín hiệu Mua/Bán",
-        "3️⃣ Equity & Drawdown",
-        "4️⃣ Tối ưu Hyperopt & Độ nhạy",
-        "5️⃣ Walk-Forward & 5 mã HOSE",
-        "6️⃣ Kết luận & Tải báo cáo",
+        "1️⃣ Bản thiết kế Chiến lược",
+        "2️⃣ X-Quang Quyết định Tháng",
+        "3️⃣ Đơn mã: BB vs BB+ADX",
+        "4️⃣ Hiệu quả Danh mục & Turnover",
+        "5️⃣ Kiểm định: Grid, WFO & Lookahead",
+        "6️⃣ Đánh giá & Tải Excel",
     ]
 )
 
 # ------------------------------------------------------------
-# TAB 1: TỔNG QUAN & KPI
+# TAB 1: BẢN THIẾT KẾ CHIẾN LƯỢC ĐẦU TƯ (STRATEGY BLUEPRINT)
 # ------------------------------------------------------------
 with tab1:
-    st.subheader(f"Mục tiêu nghiên cứu & Hiệu quả 3 giai đoạn — Mã {ticker}")
+    st.subheader("Tư duy & Kiến trúc Chiến lược Đầu tư 2 Tầng (Strategy Blueprint)")
 
-    c_goal1, c_goal2 = st.columns([1.35, 1])
-    with c_goal1:
-        st.markdown(
-            """
-            <div class="takeaway-card">
-            <b>🎯 Mục tiêu cuối cùng:</b> Kiểm định khách quan xem chiến lược <b>Bollinger Bands (Mean Reversion, Long Only)</b>
-            sau khi tối ưu tham số <code>(n, k)</code> bằng <b>Hyperopt TPE</b> trên dữ liệu quá khứ có tạo ra hiệu quả vượt trội
-            (cả lợi nhuận lẫn hiệu quả điều chỉnh theo rủi ro) so với <b>Buy &amp; Hold</b> ở giai đoạn <b>ngoài mẫu (Out-of-Sample)</b> hay không.
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-    with c_goal2:
-        st.markdown(
-            """
-            <div class="takeaway-card">
-            <b>⚙️ Quy tắc tín hiệu (không nhìn trước tương lai):</b><br>
-            • <b>Mua (+1):</b> Giá đóng cửa cắt <b>lên dải dưới</b> (thoát vùng quá bán).<br>
-            • <b>Bán (-1):</b> Giá đóng cửa cắt <b>lên dải trên</b> (chạm vùng quá mua).<br>
-            • <b>Khớp lệnh:</b> Giá mở cửa phiên <code>t+1</code>; chừa 60 phiên warm-up đầu 2020.
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-
-    st.markdown("#### Chỉ số nổi bật ở kỳ **Testing 2023 (Ngoài mẫu thật)**")
-    ev_test = eval_sel["Testing"]
-    bb_ret_t = ev_test.loc["Total Return [%]", "Chiến lược BB"]
-    bh_ret_t = ev_test.loc["Total Return [%]", "Buy & Hold"]
-    bb_sh_t = ev_test.loc["Sharpe Ratio", "Chiến lược BB"]
-    bh_sh_t = ev_test.loc["Sharpe Ratio", "Buy & Hold"]
-    bb_dd_t = ev_test.loc["Max. Drawdown [%]", "Chiến lược BB"]
-    bh_dd_t = ev_test.loc["Max. Drawdown [%]", "Buy & Hold"]
-    bb_tr_t = int(ev_test.loc["# Trades", "Chiến lược BB"])
-    bb_exp_t = ev_test.loc["Exposure Time [%]", "Chiến lược BB"]
-
-    k1, k2, k3, k4, k5 = st.columns(5)
-    k1.metric("Testing Return (BB)", fmt_pct(bb_ret_t), f"{bb_ret_t - bh_ret_t:+.2f}% vs B&H")
-    k2.metric("Testing Return (B&H)", fmt_pct(bh_ret_t), "Chuẩn so sánh")
-    k3.metric("Sharpe Ratio (BB)", fmt_num(bb_sh_t, 3), f"{bb_sh_t - bh_sh_t:+.3f} vs B&H")
-    k4.metric(
-        "Max Drawdown (BB)",
-        fmt_pct(bb_dd_t),
-        f"{bb_dd_t - bh_dd_t:+.2f}% (ít sụt hơn)" if bb_dd_t > bh_dd_t else f"{bb_dd_t - bh_dd_t:+.2f}% vs B&H",
+    st.markdown(
+        """
+        <div>
+            <span class="strategy-pill">🎯 Triết lý: Hồi quy trung bình có kiểm soát rủi ro</span>
+            <span class="strategy-pill">🛡️ Chống "bắt dao rơi": Bộ lọc ADX(14) + DI</span>
+            <span class="strategy-pill">🔄 Giảm Turnover: Giữ mã đang chạy đến tín hiệu bán</span>
+            <span class="strategy-pill">⚖️ Quản trị rủi ro danh mục: Minimum Variance (Ledoit–Wolf)</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
     )
-    k5.metric("Số lệnh / Tỷ lệ giữ cổ", f"{bb_tr_t} lệnh", f"Exposure {bb_exp_t:.1f}%")
 
-    st.markdown("#### Bảng tổng hợp hiệu quả trên cả 3 giai đoạn (Train / Validation / Testing)")
-    summary_rows = []
-    for p_name in ["Training", "Validation", "Testing"]:
-        s_ev = eval_sel[p_name]["Chiến lược BB"]
-        d_ev = eval_def[p_name]["Chiến lược BB"]
-        b_ev = eval_sel[p_name]["Buy & Hold"]
-        for strat_label, ser in [
-            (strategy_tag, s_ev),
-            ("BB Mặc định (20, 2.0)", d_ev),
-            ("Buy & Hold", b_ev),
+    st.plotly_chart(
+        plot_strategy_architecture_diagram(int(p_bb_w), float(p_bb_k), int(p_adx_thr), float(p_w_bb), int(p_top_n), float(p_max_w)),
+        width="stretch",
+    )
+
+    st.markdown("#### Giải thích chi tiết 4 trụ cột của Chiến lược đầu tư")
+    c1, c2, c3, c4 = st.columns(4)
+    with c1:
+        st.markdown(
+            f"""
+            <div class="step-card">
+                <h4>1. Điểm yếu BB thuần → Thêm ADX</h4>
+                <p><b>Vấn đề:</b> BB thuần mua khi giá bật khỏi dải dưới nên dễ <i>"bắt dao rơi"</i> trong thị trường downtrend (2022).</p>
+                <p><b>Giải pháp Combined:</b> Dùng <code>ADX(14)</code> đo sức mạnh xu hướng và <code>+DI / −DI</code> đo hướng.</p>
+                <p>Khi <b>ADX ≥ {p_adx_thr}</b> và <b>−DI &gt; +DI</b> → xác nhận <b>giảm mạnh</b> → <b>cấm mua mới &amp; bán cắt lỗ ngay</b>.</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with c2:
+        st.markdown(
+            f"""
+            <div class="step-card">
+                <h4>2. Phễu lọc &amp; Chấm điểm 99 mã</h4>
+                <p>Cuối mỗi tháng <code>T</code> (chỉ dùng dữ liệu đến hết ngày <code>T</code>):</p>
+                <p>• Loại <b>{p_liq_drop}%</b> mã thanh khoản thấp nhất (trung vị <code>Close×Vol</code> 60 phiên).</p>
+                <p>• Chỉ xét mã bật khỏi dải dưới nhưng còn dư địa tăng: <code>0 &lt; %B &lt; 0.5</code> và không giảm mạnh.</p>
+                <p>• <b>Score</b> = <code>{p_w_bb:g}·Hạng(1−%B) + {1-p_w_bb:g}·Hạng(+DI−−DI)</code>.</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with c3:
+        st.markdown(
+            f"""
+            <div class="step-card">
+                <h4>3. Cơ chế Giữ mã (Giảm Turnover)</h4>
+                <p>Khác với cách tái cơ cấu "bán sạch mua lại Top 5 mới" (tốn phí, Turnover 150–200%/tháng):</p>
+                <p>• Mã đang giữ <b>chỉ bán</b> khi chạm dải trên (<code>%B ≥ 1</code>) hoặc rơi vào giảm mạnh ADX.</p>
+                <p>• Chỉ lấp chỗ trống còn lại (đủ tối đa <b>{p_top_n} mã</b>) bằng ứng viên điểm cao nhất.</p>
+                <p>→ Giúp Turnover chỉ <b>~93%/tháng</b> (vs <code>156%</code> của RSI+MACD).</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+    with c4:
+        st.markdown(
+            f"""
+            <div class="step-card">
+                <h4>4. Phân bổ Minimum Variance</h4>
+                <p>Thay vì chia đều bất chấp rủi ro từng cổ phiếu:</p>
+                <p>• Ước lượng ma trận hiệp phương sai 60 phiên bằng <b>Ledoit–Wolf shrinkage</b> (tránh nhiễu mẫu nhỏ).</p>
+                <p>• Giải tối ưu <code>min w'Σw</code> với trần <b>≤ {int(p_max_w*100)}%/mã</b>, không bán khống.</p>
+                <p>• Nếu ít mã đạt chuẩn (vd: chỉ 2 mã → tối đa {int(2*p_max_w*100)}% vốn) → <b>phần dư tự động giữ tiền mặt</b> để phòng thủ!</p>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    st.markdown(
+        """
+        <div class="rule-banner">
+            <b>🔬 Điểm khác biệt học thuật của nhóm:</b> Toàn bộ quy trình chọn mã Top 5, chấm điểm, giữ mã, chia vốn <b>Minimum Variance</b> và phí giao dịch
+            được thiết kế trên <b>cùng một bộ máy</b> để <b>đối chứng công bằng 1–1</b> giữa <b>BB + ADX (nhóm)</b> với <b>RSI + MACD (bài mẫu của thầy)</b> và <b>VNINDEX</b>.
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # Tóm tắt nhanh 4 con số kết quả Testing 2023 ngay cuối Tab 1 làm cầu nối
+    st.markdown("#### Tóm tắt nhanh hiệu quả thực chiến (Testing 2023 – Ngoài mẫu thật)")
+    t23 = port_summary_df[port_summary_df["Giai đoạn"] == "Testing"].set_index("Chiến lược")
+    k1, k2, k3, k4 = st.columns(4)
+    k1.metric(
+        "BB+ADX Min Variance",
+        fmt_pct(t23.loc[eng.BB_LABEL, "Total Return [%]"]),
+        f"Sharpe {t23.loc[eng.BB_LABEL, 'Sharpe']:.2f} | Turnover {t23.loc[eng.BB_LABEL, 'Vòng quay TB/tháng [%]']:.0f}%/tháng",
+    )
+    k2.metric(
+        "BB+ADX Chia đều",
+        fmt_pct(t23.loc[eng.EW_LABEL, "Total Return [%]"]),
+        f"Sharpe {t23.loc[eng.EW_LABEL, 'Sharpe']:.2f} | MaxDD {t23.loc[eng.EW_LABEL, 'Max DD [%]']:.1f}%",
+    )
+    k3.metric(
+        "RSI+MACD (thầy)",
+        fmt_pct(t23.loc[eng.RM_LABEL, "Total Return [%]"]),
+        f"Sharpe {t23.loc[eng.RM_LABEL, 'Sharpe']:.2f} | Turnover {t23.loc[eng.RM_LABEL, 'Vòng quay TB/tháng [%]']:.0f}%/tháng",
+    )
+    k4.metric(
+        "VNINDEX (Buy & Hold)",
+        fmt_pct(t23.loc[eng.VNI_LABEL, "Total Return [%]"]),
+        f"Sharpe {t23.loc[eng.VNI_LABEL, 'Sharpe']:.2f} | MaxDD {t23.loc[eng.VNI_LABEL, 'Max DD [%]']:.1f}%",
+    )
+
+
+# ------------------------------------------------------------
+# TAB 2: X-QUANG QUYẾT ĐỊNH HÀNG THÁNG (LIVE STRATEGY SIMULATOR)
+# ------------------------------------------------------------
+with tab2:
+    st.subheader("🔬 X-Quang Quyết định Đầu tư Hàng tháng (Live Strategy Simulator)")
+    st.caption(
+        "Chọn bất kỳ kỳ tái cơ cấu cuối tháng nào (2020–2023) để xem tận mắt chiến lược đã sàng lọc 99 mã HOSE, "
+        "loại mã giảm mạnh bằng ADX, giữ mã cũ và chia tỷ trọng Minimum Variance như thế nào."
+    )
+
+    if full_port_log.empty:
+        st.warning("Không có ngày tái cơ cấu nào với cấu hình hiện tại.")
+    else:
+        meta_cols = {"Ngày tín hiệu", "Ngày khớp", "Tiền mặt", "Vòng quay"}
+        rebalance_dates = list(full_port_log["Ngày tín hiệu"])
+        date_labels = [
+            f"{pd.Timestamp(r['Ngày tín hiệu']).strftime('%Y-%m-%d')} → Khớp {pd.Timestamp(r['Ngày khớp']).strftime('%Y-%m-%d')} (Tiền mặt {r['Tiền mặt']*100:.0f}%, Turnover {r['Vòng quay']*100:.0f}%)"
+            for _, r in full_port_log.iterrows()
+        ]
+        # Mặc định chọn 1 tháng tiêu biểu đầu năm 2023 hoặc tháng 10/2022
+        default_idx = next((i for i, d in enumerate(rebalance_dates) if str(pd.Timestamp(d).date()).startswith("2022-12")), len(rebalance_dates) - 1)
+        chosen_idx = st.selectbox(
+            "Chọn ngày chốt tín hiệu cuối tháng T (44 kỳ tái cơ cấu 2020–2023):",
+            options=list(range(len(rebalance_dates))),
+            index=default_idx,
+            format_func=lambda i: date_labels[i],
+        )
+
+        sig_day = pd.Timestamp(rebalance_dates[chosen_idx])
+        # Lấy danh sách mã đã nắm giữ ở tháng liền trước đó
+        if chosen_idx == 0:
+            prev_held = []
+        else:
+            prev_row = full_port_log.iloc[chosen_idx - 1]
+            prev_held = [c for c in full_port_log.columns if c not in meta_cols and pd.notna(prev_row[c]) and prev_row[c] > 0]
+
+        cfg_curr = {"bb_window": int(p_bb_w), "bb_std": float(p_bb_k), "adx_threshold": int(p_adx_thr), "w_bb": float(p_w_bb)}
+        xray = eng.inspect_rebalance_day(
+            mkt,
+            sig_day,
+            cfg_curr,
+            prev_held=prev_held,
+            top_n=int(p_top_n),
+            max_w=float(p_max_w),
+            liq_drop_pct=int(p_liq_drop),
+        )
+
+        # 5 thẻ tóm tắt quyết định của tháng này
+        x1, x2, x3, x4, x5 = st.columns(5)
+        x1.metric("Giữ tiếp từ tháng trước", f"{len(xray['keep'])} mã", ", ".join(xray["keep"]) or "Không có")
+        x2.metric("Mua mới (Top điểm)", f"{len(xray['new_buys'])} mã", ", ".join(xray["new_buys"]) or "Không có")
+        x3.metric("Bán chốt lời / Cắt lỗ ADX", f"{len(xray['sold_tp'])} / {len(xray['sold_adx'])}", ", ".join(xray["sold_tp"] + xray["sold_adx"]) or "Không bán")
+        x4.metric("Bị ADX chặn mua (né dao rơi)", f"{len(xray['blocked_by_adx'])} mã", ", ".join(xray["blocked_by_adx"][:4]) or "Không có")
+        x5.metric("Tỷ lệ Tiền mặt (MinVar)", f"{xray['cash_mv']*100:.1f}%", f"Đầu tư {(1-xray['cash_mv'])*100:.1f}% vốn")
+
+        # Biểu đồ Phễu lọc + Biểu đồ Tỷ trọng Min Variance vs Chia đều
+        col_f1, col_f2 = st.columns([1.15, 1])
+        with col_f1:
+            f_stages = [s for s, _ in xray["funnel"]]
+            f_counts = [c for _, c in xray["funnel"]]
+            fig_funnel = go.Figure(
+                go.Funnel(
+                    y=f_stages,
+                    x=f_counts,
+                    textinfo="value+percent initial",
+                    marker=dict(color=["#154360", "#1F618D", "#2980B9", "#D4AC0D", "#27AE60", "#1E8449"]),
+                )
+            )
+            fig_funnel.update_layout(
+                title=f"Phễu sàng lọc 99 mã HOSE ngày {sig_day.strftime('%d/%m/%Y')}",
+                height=390,
+                margin=dict(l=10, r=20, t=45, b=10),
+                template="plotly_white",
+            )
+            st.plotly_chart(fig_funnel, width="stretch")
+
+        with col_f2:
+            alloc_names = list(xray["selected"]) + (["Tiền mặt"] if (xray["cash_mv"] > 1e-4 or xray["cash_ew"] > 1e-4) else [])
+            mv_vals = [float(xray["w_mv"].get(t, 0.0) * 100) for t in xray["selected"]] + (
+                [xray["cash_mv"] * 100] if "Tiền mặt" in alloc_names else []
+            )
+            ew_vals = [float(xray["w_ew"].get(t, 0.0) * 100) for t in xray["selected"]] + (
+                [xray["cash_ew"] * 100] if "Tiền mặt" in alloc_names else []
+            )
+            fig_alloc = go.Figure()
+            fig_alloc.add_trace(
+                go.Bar(x=alloc_names, y=mv_vals, name="Minimum Variance (Ledoit–Wolf)", marker_color="#1E8449", text=[f"{v:.1f}%" for v in mv_vals], textposition="outside")
+            )
+            fig_alloc.add_trace(
+                go.Bar(x=alloc_names, y=ew_vals, name="Chia đều (Equal Weight)", marker_color="#2E86C1", text=[f"{v:.1f}%" for v in ew_vals], textposition="outside")
+            )
+            fig_alloc.add_hline(y=p_max_w * 100, line_dash="dash", line_color="#C0392B", annotation_text=f"Trần {int(p_max_w*100)}%")
+            fig_alloc.update_layout(
+                title=f"So sánh phân bổ vốn ngày {sig_day.strftime('%d/%m/%Y')}",
+                yaxis_title="Tỷ trọng (%)",
+                barmode="group",
+                height=390,
+                margin=dict(l=20, r=20, t=45, b=20),
+                template="plotly_white",
+                legend=dict(orientation="h", yanchor="bottom", y=1.01),
+            )
+            st.plotly_chart(fig_alloc, width="stretch")
+
+        st.markdown("#### Bảng chấm điểm & Trạng thái quyết định từng mã tại ngày tín hiệu")
+        st.dataframe(
+            xray["detail_df"].round(3),
+            width="stretch",
+            hide_index=True,
+        )
+
+        # Soi trực tiếp đồ thị Giá + BB + ADX của 1 mã trong Top chọn hoặc bị ADX chặn
+        inspect_choices = list(dict.fromkeys(xray["selected"] + xray["blocked_by_adx"] + xray["sold_adx"] + xray["sold_tp"]))
+        if inspect_choices:
+            st.markdown("#### 🔍 Soi đồ thị kỹ thuật của mã cụ thể xung quanh ngày ra quyết định")
+            inspect_tk = st.selectbox(
+                "Chọn mã để xem vị trí giá trong dải BB và chỉ báo ADX(14) tại ngày chốt tín hiệu:",
+                options=inspect_choices,
+                index=0,
+            )
+            win_start = sig_day - pd.Timedelta(days=150)
+            win_end = min(mkt["Dates"][-1], sig_day + pd.Timedelta(days=65))
+            fig_tk = plot_bb_adx_stock_chart(
+                panel[inspect_tk],
+                {"bb_window": int(p_bb_w), "bb_std": float(p_bb_k), "adx_threshold": float(p_adx_thr)},
+                None,
+                inspect_tk,
+                win_start,
+                win_end,
+                f"{inspect_tk} – Bối cảnh BB({p_bb_w}, {p_bb_k:g}) & ADX quanh ngày tín hiệu {sig_day.strftime('%d/%m/%Y')}",
+            )
+            fig_tk.add_vline(x=sig_day, line_width=2, line_dash="solid", line_color="#8E44AD", row="all", col=1)
+            st.plotly_chart(fig_tk, width="stretch")
+
+
+# ------------------------------------------------------------
+# TAB 3: ĐƠN MÃ (ACB) — GIẢI PHẪU BB THUẦN VS BB + ADX
+# ------------------------------------------------------------
+with tab3:
+    st.subheader(f"Giải phẫu tác động của bộ lọc ADX trên đơn mã — {single_ticker}")
+    df_single = panel[single_ticker]
+    params_adx_single = {"bb_window": int(s_bb_w), "bb_std": float(s_bb_k), "adx_threshold": float(s_adx_thr)}
+
+    period_s = st.radio("Chọn kỳ xem biểu đồ đơn mã:", ["Testing", "Validation", "Training"], horizontal=True, key="tab3_period")
+    s_ts, e_ts = eng.PERIODS[period_s]
+    run_adx_view = eng.run_strategy_on_period(df_single, params_adx_single, s_ts, e_ts, commission=commission, strat="BBADX")
+
+    st.plotly_chart(
+        plot_bb_adx_stock_chart(
+            df_single,
+            params_adx_single,
+            run_adx_view,
+            single_ticker,
+            s_ts,
+            e_ts,
+            f"{single_ticker} – Chiến lược BB({int(s_bb_w)}, {s_bb_k:g}) + ADX ≥ {s_adx_thr} ({eng.PERIOD_LABELS[period_s]})",
+        ),
+        width="stretch",
+    )
+
+    st.markdown(f"#### Bảng 1 – Đối chiếu đủ chỉ tiêu đơn mã `{single_ticker}` (Testing 2023 & cả 3 kỳ)")
+    b1_rows = []
+    for p_name, (ps, pe) in eng.PERIODS.items():
+        r_def = eng.run_strategy_on_period(df_single, eng.BB_DEFAULT, ps, pe, commission=commission, strat="BB")
+        r_opt = eng.run_strategy_on_period(df_single, eng.BB_ACB_OPT, ps, pe, commission=commission, strat="BB")
+        r_adx = eng.run_strategy_on_period(df_single, params_adx_single, ps, pe, commission=commission, strat="BBADX")
+
+        ev_def = eng.evaluate_run(r_def, commission=commission, rf_annual=rf_annual)["Chiến lược"]
+        ev_opt = eng.evaluate_run(r_opt, commission=commission, rf_annual=rf_annual)["Chiến lược"]
+        ev_adx = eng.evaluate_run(r_adx, commission=commission, rf_annual=rf_annual)["Chiến lược"]
+        ev_bh = eng.evaluate_run(r_adx, commission=commission, rf_annual=rf_annual)["Buy & Hold"]
+
+        for lbl, ser in [
+            ("BB chuẩn (20, 2.0)", ev_def),
+            ("BB tối ưu (24, 1.25)", ev_opt),
+            (f"BB + ADX ({int(s_bb_w)}, {s_bb_k:g}, ≥{s_adx_thr})", ev_adx),
+            (f"Buy & Hold ({single_ticker})", ev_bh),
         ]:
-            summary_rows.append(
+            b1_rows.append(
                 {
-                    "Giai đoạn": eng.PERIOD_LABELS[p_name],
-                    "Chiến lược": strat_label,
+                    "Kỳ": p_name,
+                    "Chiến lược": lbl,
+                    "Equity Final": round(float(ser["Equity Final"]), 0),
                     "Total Return [%]": round(float(ser["Total Return [%]"]), 2),
                     "CAGR [%]": round(float(ser["CAGR [%]"]), 2) if pd.notna(ser["CAGR [%]"]) else np.nan,
                     "Volatility [%]": round(float(ser["Volatility (Ann.) [%]"]), 2),
@@ -653,522 +838,259 @@ with tab1:
                     "Max DD [%]": round(float(ser["Max. Drawdown [%]"]), 2),
                     "# Trades": int(ser["# Trades"]),
                     "Win Rate [%]": round(float(ser["Win Rate [%]"]), 1) if pd.notna(ser["Win Rate [%]"]) else np.nan,
-                    "Exposure [%]": round(float(ser["Exposure Time [%]"]), 1),
+                    "Exposure [%]": round(float(ser["Exposure Time [%]"]), 2),
                 }
             )
-    summary_df = pd.DataFrame(summary_rows)
-    st.dataframe(summary_df, width="stretch", hide_index=True)
+    b1_df = pd.DataFrame(b1_rows)
+    st.dataframe(b1_df, width="stretch", hide_index=True)
 
-    # Biểu đồ cột so sánh nhanh 3 kỳ
-    c_bar1, c_bar2 = st.columns(2)
-    with c_bar1:
-        fig_ret = go.Figure()
-        for label, color in [
-            (strategy_tag, "#1E8449"),
-            ("BB Mặc định (20, 2.0)", "#8E44AD"),
-            ("Buy & Hold", "#566573"),
-        ]:
-            sub = summary_df[summary_df["Chiến lược"] == label]
-            fig_ret.add_trace(
-                go.Bar(
-                    x=["Training", "Validation", "Testing"],
-                    y=sub["Total Return [%]"],
-                    name=label,
-                    marker_color=color,
-                    text=sub["Total Return [%]"].map(lambda x: f"{x:+.1f}%"),
-                    textposition="outside",
-                )
-            )
-        fig_ret.update_layout(
-            title="So sánh Total Return (%) qua 3 kỳ",
-            barmode="group",
-            height=370,
-            margin=dict(l=20, r=20, t=45, b=20),
-            template="plotly_white",
-            legend=dict(orientation="h", yanchor="bottom", y=1.01),
-        )
-        st.plotly_chart(fig_ret, width="stretch")
-
-    with c_bar2:
-        fig_dd = go.Figure()
-        for label, color in [
-            (strategy_tag, "#1E8449"),
-            ("BB Mặc định (20, 2.0)", "#8E44AD"),
-            ("Buy & Hold", "#C0392B"),
-        ]:
-            sub = summary_df[summary_df["Chiến lược"] == label]
-            fig_dd.add_trace(
-                go.Bar(
-                    x=["Training", "Validation", "Testing"],
-                    y=sub["Max DD [%]"],
-                    name=label,
-                    marker_color=color,
-                    text=sub["Max DD [%]"].map(lambda x: f"{x:.1f}%"),
-                    textposition="outside",
-                )
-            )
-        fig_dd.update_layout(
-            title="So sánh Max Drawdown (%) (gần 0% càng an toàn)",
-            barmode="group",
-            height=370,
-            margin=dict(l=20, r=20, t=45, b=20),
-            template="plotly_white",
-            legend=dict(orientation="h", yanchor="bottom", y=1.01),
-        )
-        st.plotly_chart(fig_dd, width="stretch")
-
-
-# ------------------------------------------------------------
-# TAB 2: GIÁ, BOLLINGER BANDS & TÍN HIỆU MUA/BÁN
-# ------------------------------------------------------------
-with tab2:
-    st.subheader(f"Biểu đồ Giá, Dải Bollinger Bands & Điểm giao dịch — {ticker}")
-    period_choice_p = st.radio(
-        "Chọn giai đoạn hiển thị",
-        options=["Testing", "Validation", "Training", "Toàn bộ 2020–2023"],
-        horizontal=True,
-        key="tab2_period",
+    st.info(
+        "**Nhận xét trên `ACB` (Testing 2023):** Thêm ADX nâng Total Return từ **`15.94%` → `19.04%`** (nhờ vào lại được thêm 1 lệnh, nâng Exposure từ `28.51%` lên `40.96%`), "
+        "nhưng Volatility tăng (`8.71% → 12.98%`) nên Sharpe giảm nhẹ (`1.76 → 1.42`). Ở năm giảm **Validation 2022**, ADX hạ Max Drawdown mạnh từ **`-28.99%` xuống `-16.93%`**!"
     )
 
-    if period_choice_p == "Toàn bộ 2020–2023":
-        run_view = eng.run_strategy_on_period(
-            df_stock, selected_params, eng.TRAIN_PERIOD[0], eng.TEST_PERIOD[1], cash=cash, commission=commission
-        )
-        title_p = f"{ticker} – Giá & BB({sel_window}, {sel_std:g}) toàn giai đoạn (03/04/2020 – 29/12/2023)"
-    else:
-        run_view = runs_sel[period_choice_p]
-        title_p = f"{ticker} – Giá & BB({sel_window}, {sel_std:g}) – {eng.PERIOD_LABELS[period_choice_p]}"
-
-    st.plotly_chart(plot_price_bb_plotly(df_stock, run_view, ticker, title_p), width="stretch")
-
-    st.caption(
-        "💡 **Điểm cần chỉ cho thầy trên biểu đồ:** Hãy zoom vào các nhịp tăng mạnh (ví dụ 2020–2021 hoặc nửa đầu 2023) — "
-        "khi giá bám sát dải trên (**Riding Upper Band**), quy tắc Mean Reversion chốt lời ngay lần đầu chạm dải trên nên bỏ lỡ phần lớn con sóng tăng."
-    )
-
-    st.markdown("#### Danh sách giao dịch chi tiết")
-    trades_df = run_view["stats"]["_trades"].copy()
-    if trades_df.empty:
-        st.warning("Chiến lược không phát sinh giao dịch nào trong giai đoạn này.")
-    else:
-        disp_trades = pd.DataFrame(
-            {
-                "Ngày mua": pd.to_datetime(trades_df["EntryTime"]).dt.strftime("%Y-%m-%d"),
-                "Giá mua": trades_df["EntryPrice"].round(2),
-                "Ngày bán": pd.to_datetime(trades_df["ExitTime"]).dt.strftime("%Y-%m-%d"),
-                "Giá bán": trades_df["ExitPrice"].round(2),
-                "Số ngày giữ": trades_df["Duration"].dt.days if hasattr(trades_df["Duration"], "dt") else trades_df["Duration"],
-                "Lãi/Lỗ [%]": (trades_df["ReturnPct"] * 100).round(2),
-                "PnL": trades_df["PnL"].round(0),
-                "Đóng cuối kỳ": trades_df["ClosedAtEnd"] if "ClosedAtEnd" in trades_df.columns else False,
-            }
-        )
-        st.dataframe(disp_trades, width="stretch", hide_index=True)
-
 
 # ------------------------------------------------------------
-# TAB 3: EQUITY CURVE & DRAWDOWN
+# TAB 4: HIỆU QUẢ DANH MỤC TOP 5, TỶ TRỌNG & TURNOVER
 # ------------------------------------------------------------
-with tab3:
-    st.subheader(f"So sánh đường vốn (Equity Curve) & Mức sụt giảm (Drawdown) — {ticker}")
-    period_choice_eq = st.radio(
-        "Chọn kỳ so sánh",
-        options=["Testing", "Validation", "Training"],
-        horizontal=True,
-        key="tab3_period",
-    )
-
-    st.plotly_chart(
-        plot_equity_drawdown_plotly(
-            runs_sel[period_choice_eq],
-            runs_def[period_choice_eq],
-            cash=cash,
-            commission=commission,
-            label_sel=strategy_tag,
-            period_title=eng.PERIOD_LABELS[period_choice_eq],
-        ),
-        width="stretch",
-    )
-
-    st.markdown(f"#### Bảng đối chiếu chi tiết các chỉ tiêu Quant — {eng.PERIOD_LABELS[period_choice_eq]}")
-    ev_tbl = pd.DataFrame(
-        {
-            strategy_tag: eval_sel[period_choice_eq]["Chiến lược BB"],
-            "BB Mặc định (20, 2.0)": eval_def[period_choice_eq]["Chiến lược BB"],
-            "Buy & Hold": eval_sel[period_choice_eq]["Buy & Hold"],
-        }
-    )
-    # Chuẩn hóa hiển thị
-    display_rows = []
-    for metric in eng.METRIC_ORDER:
-        row = {"Chỉ tiêu": metric}
-        for col in ev_tbl.columns:
-            val = ev_tbl.loc[metric, col]
-            if isinstance(val, pd.Timestamp):
-                row[col] = val.strftime("%Y-%m-%d")
-            elif isinstance(val, (int, float, np.number)):
-                if pd.isna(val):
-                    row[col] = "—"
-                elif np.isinf(val):
-                    row[col] = "∞"
-                elif metric in ("Sessions", "# Trades"):
-                    row[col] = f"{int(val)}"
-                elif metric in ("Equity Start", "Equity Final"):
-                    row[col] = f"{val:,.0f}"
-                elif metric in ("Sharpe Ratio", "Sortino Ratio", "Profit Factor"):
-                    row[col] = f"{val:.3f}"
-                else:
-                    row[col] = f"{val:.2f}"
-            else:
-                row[col] = str(val)
-        display_rows.append(row)
-    st.dataframe(pd.DataFrame(display_rows), width="stretch", hide_index=True)
-
-
-# ------------------------------------------------------------
-# TAB 4: TỐI ƯU HYPEROPT, FULL GRID SEARCH & ĐỘ NHẠY
-# ------------------------------------------------------------
-valid_cands_df = pd.DataFrame()
-fee_df = pd.DataFrame()
-sens_df = pd.DataFrame()
-wfo_folds_df = pd.DataFrame()
-multi_df = pd.DataFrame()
-
 with tab4:
-    st.subheader(f"Tối ưu Hyperopt TPE, đối chiếu Full Grid (234 tổ hợp) & Độ nhạy — {ticker}")
-    st.caption(
-        "Các phép chạy nặng được bật theo nhu cầu và tự động lưu cache — giúp việc đổi mã & kéo thanh trượt ở Tab 1–3 luôn tức thì (< 1 giây)."
+    st.subheader(f"Hiệu quả Danh mục Top {p_top_n} HOSE & Phân tích Vòng quay vốn (Turnover)")
+
+    period_p = st.radio("Chọn kỳ đánh giá danh mục:", ["Testing", "Validation", "Training"], horizontal=True, key="tab4_period")
+    curves_p = {lbl: port_curves[(period_p, lbl)] for lbl in [eng.BB_LABEL, eng.EW_LABEL, eng.RM_LABEL, eng.VNI_LABEL]}
+
+    st.plotly_chart(plot_portfolio_equity_drawdown(curves_p, eng.PERIOD_LABELS[period_p]), width="stretch")
+
+    st.markdown(f"#### Bảng 2 – So sánh 4 danh mục trên kỳ `{period_p}` (và toàn bộ 3 kỳ)")
+    st.dataframe(
+        port_summary_df[port_summary_df["Giai đoạn"] == period_p].drop(columns=["Giai đoạn"]).round(2),
+        width="stretch",
+        hide_index=True,
     )
 
-    col_opt_btn1, col_opt_btn2 = st.columns([1.2, 1.8])
-    with col_opt_btn1:
-        run_opt_now = st.toggle(
-            "🚀 Chạy tối ưu Hyperopt TPE (100 lượt) + Độ nhạy",
-            value=False,
-            key="toggle_opt_tab4",
-        )
-    with col_opt_btn2:
-        run_grid_now = st.checkbox(
-            "Quét thêm Full Grid Search (234/234 tổ hợp trên Training)",
-            value=False,
-            disabled=not run_opt_now,
-            help="Chứng minh Hyperopt TPE tiệm cận tối ưu toàn cục (lưu cache sau lần chạy đầu).",
-        )
+    with st.expander("📋 Xem đầy đủ cả 3 giai đoạn (Training, Validation, Testing)", expanded=False):
+        st.dataframe(port_summary_df.round(2), width="stretch", hide_index=True)
 
-    if not run_opt_now:
-        st.info(
-            "👉 Bật nút **Chạy tối ưu Hyperopt TPE (100 lượt) + Độ nhạy** ở trên khi thuyết trình tới phần kiểm định Overfitting "
-            "(chạy ~3–5 giây lần đầu, sau đó lưu cache tức thì)."
-        )
-    else:
-        best_train, val_chosen, trials_df, valid_cands_df, select_note = cached_optimize_and_validate(
-            ticker, use_adjusted, commission, fitness, eng.MAX_EVALS, cash, rf_annual
-        )
+    st.divider()
+    st.markdown("#### Phân tích Cơ cấu Tiền mặt & Vòng quay vốn (Turnover) theo từng tháng")
 
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Tốt nhất Training (Hyperopt)", f"BB({best_train['bb_window']}, {best_train['bb_std']:g})" if best_train else "—")
-        m2.metric("Chọn qua Validation (Robust)", f"BB({val_chosen['bb_window']}, {val_chosen['bb_std']:g})")
-        valid_cnt = int(trials_df["valid"].sum())
-        m3.metric("Lượt thử hợp lệ / Tổng", f"{valid_cnt} / {len(trials_df)}")
-        if not valid_cands_df.empty:
-            rank_corr = valid_cands_df["Training chỉ tiêu tối ưu"].rank().corr(
-                valid_cands_df["Validation chỉ tiêu tối ưu"].rank()
+    c_p1, c_p2 = st.columns(2)
+    with c_p1:
+        # Biểu đồ tỷ lệ đầu tư cổ phiếu vs Tiền mặt theo thời gian (toàn kỳ 2020–2023)
+        cash_pct = full_port_log["Tiền mặt"] * 100
+        inv_pct = (1 - full_port_log["Tiền mặt"]) * 100
+        fig_cash = go.Figure()
+        fig_cash.add_trace(
+            go.Scatter(
+                x=full_port_log["Ngày khớp"],
+                y=inv_pct,
+                mode="lines",
+                stackgroup="one",
+                name="Đầu tư cổ phiếu (%)",
+                line=dict(color="#1E8449"),
             )
-            m4.metric("Tương quan hạng Train↔Valid", fmt_num(rank_corr, 3), "Thấp → nhạy pha thị trường")
-        else:
-            m4.metric("Tương quan hạng Train↔Valid", "—")
-
-        st.info(f"**Quy tắc chọn trên Validation:** {select_note}")
-
-        fit_lbl = "Sharpe Ratio" if fitness == "sharpe" else "Total Return (%)"
-
-        if run_grid_now:
-            grid_best, grid_df = cached_full_grid(ticker, use_adjusted, commission, fitness, cash, rf_annual)
-            highlights = []
-            if grid_best:
-                highlights.append((grid_best["bb_window"], grid_best["bb_std"], "Grid Best", "#2E86C1"))
-            if best_train:
-                highlights.append((best_train["bb_window"], best_train["bb_std"], "TPE Best", "#F1C40F"))
-            st.plotly_chart(
-                plot_heatmap_plotly(
-                    grid_df,
-                    "fitness_value",
-                    f"{ticker} – Heatmap Full Grid Search 234/234 tổ hợp trên Training (× = không đạt MIN_TRADES=6)",
-                    fit_lbl,
-                    highlight_points=highlights,
-                ),
-                width="stretch",
-            )
-        else:
-            highlights = [(best_train["bb_window"], best_train["bb_std"], "TPE Best", "#F1C40F")] if best_train else None
-            st.plotly_chart(
-                plot_heatmap_plotly(
-                    trials_df,
-                    "fitness_value",
-                    f"{ticker} – Heatmap các tổ hợp Hyperopt TPE đã thử trên Training (ô trống = chưa thử/không hợp lệ)",
-                    fit_lbl,
-                    highlight_points=highlights,
-                ),
-                width="stretch",
-            )
-
-        with st.expander("📋 Xem bảng Top-10 ứng viên Training được chấm điểm trên Validation", expanded=False):
-            if not valid_cands_df.empty:
-                st.dataframe(valid_cands_df.round(3), width="stretch", hide_index=True)
-
-        st.divider()
-        st.markdown(f"#### Kiểm định độ bền vững: Độ nhạy Phí giao dịch & Vùng lân cận quanh `BB({sel_window}, {sel_std:g})`")
-        fee_df, sens_df = cached_fee_and_param_sens(
-            ticker, use_adjusted, sel_window, sel_std, commission, cash, rf_annual
         )
-
-        c_s1, c_s2 = st.columns(2)
-        with c_s1:
-            fig_fee = go.Figure()
-            for p_name, color in [("Training", "#2E86C1"), ("Validation", "#E67E22"), ("Testing", "#1E8449")]:
-                sub = fee_df[fee_df["Kỳ"] == p_name]
-                fig_fee.add_trace(
-                    go.Scatter(
-                        x=sub["Phí mỗi chiều [%]"],
-                        y=sub["BB Return [%]"],
-                        mode="lines+markers",
-                        name=f"BB – {p_name}",
-                        line=dict(color=color, width=2.2),
-                    )
-                )
-            fig_fee.update_layout(
-                title=f"Độ nhạy với Phí giao dịch (0% → 0.40%/chiều) – BB({sel_window}, {sel_std:g})",
-                xaxis_title="Phí mỗi chiều (%)",
-                yaxis_title="Total Return (%)",
-                height=390,
-                margin=dict(l=20, r=20, t=50, b=20),
-                template="plotly_white",
-                hovermode="x unified",
+        fig_cash.add_trace(
+            go.Scatter(
+                x=full_port_log["Ngày khớp"],
+                y=cash_pct,
+                mode="lines",
+                stackgroup="one",
+                name="Giữ Tiền mặt phòng thủ (%)",
+                line=dict(color="#D5D8DC"),
             )
-            st.plotly_chart(fig_fee, width="stretch")
-
-        with c_s2:
-            sens_period = st.selectbox("Kỳ xem ma trận lân cận 5×5", ["Validation", "Training", "Testing"], index=0)
-            sub_sens = sens_df[sens_df["Kỳ"] == sens_period]
-            sens_col = "Sharpe" if fitness == "sharpe" else "Return [%]"
-            pv_sens = sub_sens.pivot(index="bb_std", columns="bb_window", values=sens_col)
-            fig_sens = go.Figure(
-                data=go.Heatmap(
-                    z=pv_sens.to_numpy(dtype=float),
-                    x=[str(c) for c in pv_sens.columns],
-                    y=[f"{r:g}" for r in pv_sens.index],
-                    text=np.vectorize(lambda x: f"{x:.2f}")(pv_sens.to_numpy(dtype=float)),
-                    texttemplate="%{text}",
-                    colorscale="RdYlGn",
-                    colorbar=dict(title=sens_col),
-                )
-            )
-            fig_sens.update_layout(
-                title=f"Độ nhạy tham số lân cận quanh ({sel_window}, {sel_std:g}) – Kỳ {sens_period}",
-                xaxis_title="bb_window",
-                yaxis_title="bb_std",
-                height=350,
-                margin=dict(l=20, r=20, t=45, b=20),
-                template="plotly_white",
-            )
-            st.plotly_chart(fig_sens, width="stretch")
-
-
-# ------------------------------------------------------------
-# TAB 5: WALK-FORWARD & ĐỐI CHỨNG 5 MÃ HOSE
-# ------------------------------------------------------------
-with tab5:
-    st.subheader("Kiểm định mở rộng: Walk-Forward Optimization & Đối chứng 5 mã HOSE")
-
-    c_t5_1, c_t5_2 = st.columns(2)
-    with c_t5_1:
-        run_wfo_now = st.toggle(f"🔄 Chạy Walk-Forward (6 folds) cho {ticker}", value=False, key="toggle_wfo")
-    with c_t5_2:
-        run_multi_now = st.toggle("📊 Chạy đối chứng 5 mã HOSE (ACB, FPT, VNM, HPG, SSI)", value=False, key="toggle_multi")
-
-    if not run_wfo_now and not run_multi_now:
-        st.info(
-            "👉 Bật từng nút ở trên khi thuyết trình tới phần **Walk-Forward** hoặc **Đối chứng 5 mã HOSE** "
-            "(kết quả được tự động lưu cache ngay sau lần chạy đầu tiên)."
         )
-
-    if run_wfo_now:
-        st.markdown(f"#### A. Walk-Forward Optimization (Rolling 250 phiên Train → 126 phiên Test) — Mã {ticker}")
-        wfo_folds_df, wfo_equity, wfo_bh_equity = cached_walk_forward(
-            ticker, use_adjusted, commission, fitness, cash, rf_annual
-        )
-        m_wfo = eng.compute_metrics(wfo_equity, initial_capital=cash, rf_annual=rf_annual)
-        m_wfo_bh = eng.compute_metrics(wfo_bh_equity, initial_capital=cash, rf_annual=rf_annual)
-        n_unique_params = wfo_folds_df[["bb_window", "bb_std"]].dropna().drop_duplicates().shape[0]
-
-        w1, w2, w3, w4 = st.columns(4)
-        w1.metric("WFO Return (BB)", fmt_pct(m_wfo["Total Return [%]"]), f"B&H: {fmt_pct(m_wfo_bh['Total Return [%]'])}")
-        w2.metric("WFO Max Drawdown (BB)", fmt_pct(m_wfo["Max. Drawdown [%]"]), f"B&H: {fmt_pct(m_wfo_bh['Max. Drawdown [%]'])}")
-        w3.metric("WFO Sharpe (BB)", fmt_num(m_wfo["Sharpe Ratio"], 3), f"B&H: {fmt_num(m_wfo_bh['Sharpe Ratio'], 3)}")
-        w4.metric("Số bộ tham số khác nhau", f"{n_unique_params} / {len(wfo_folds_df)} folds", "Thay đổi theo pha thị trường")
-
-        fig_wfo = go.Figure()
-        fig_wfo.add_trace(
-            go.Scatter(x=wfo_equity.index, y=wfo_equity, name="WFO ngoài mẫu (BB)", line=dict(color="#8E44AD", width=2.4))
-        )
-        fig_wfo.add_trace(
-            go.Scatter(x=wfo_bh_equity.index, y=wfo_bh_equity, name="Buy & Hold cùng kỳ", line=dict(color="#566573", width=2.0, dash="dash"))
-        )
-        fig_wfo.add_hline(y=cash, line_width=1, line_dash="dot", line_color="#ABB2B9")
-        fig_wfo.update_layout(
-            title=f"{ticker} – Đường vốn Walk-Forward ngoài mẫu nối {len(wfo_folds_df)} folds vs Buy & Hold",
-            xaxis_title="Ngày",
-            yaxis_title="Giá trị tài khoản",
-            height=390,
+        fig_cash.update_layout(
+            title="Cơ cấu Cổ phiếu vs Tiền mặt qua 44 kỳ tái cân bằng (2020–2023)",
+            xaxis_title="Ngày tái cơ cấu",
+            yaxis_title="Tỷ trọng (%)",
+            yaxis_range=[0, 100],
+            height=380,
             margin=dict(l=20, r=20, t=45, b=20),
             template="plotly_white",
+            legend=dict(orientation="h", yanchor="bottom", y=1.01),
+        )
+        st.plotly_chart(fig_cash, width="stretch")
+
+    with c_p2:
+        # So sánh Turnover hàng tháng giữa BB+ADX và RSI+MACD trên kỳ đang chọn
+        lg_bb_p = port_logs[(period_p, eng.BB_LABEL)]
+        lg_rm_p = port_logs[(period_p, eng.RM_LABEL)]
+        fig_to = go.Figure()
+        fig_to.add_trace(
+            go.Bar(
+                x=lg_bb_p["Ngày khớp"].dt.strftime("%Y-%m"),
+                y=lg_bb_p["Vòng quay"] * 100,
+                name=f"BB+ADX (TB {lg_bb_p['Vòng quay'].mean()*100:.0f}%/tháng)",
+                marker_color="#1E8449",
+            )
+        )
+        fig_to.add_trace(
+            go.Bar(
+                x=lg_rm_p["Ngày khớp"].dt.strftime("%Y-%m"),
+                y=lg_rm_p["Vòng quay"] * 100,
+                name=f"RSI+MACD thầy (TB {lg_rm_p['Vòng quay'].mean()*100:.0f}%/tháng)",
+                marker_color="#D35400",
+            )
+        )
+        fig_to.update_layout(
+            title=f"So sánh Vòng quay vốn (Turnover %/tháng) – Kỳ {period_p}",
+            xaxis_title="Tháng tái cơ cấu",
+            yaxis_title="Turnover (% vốn, 200% = đảo toàn bộ)",
+            barmode="group",
+            height=380,
+            margin=dict(l=20, r=20, t=45, b=20),
+            template="plotly_white",
+            legend=dict(orientation="h", yanchor="bottom", y=1.01),
+        )
+        st.plotly_chart(fig_to, width="stretch")
+
+
+# ------------------------------------------------------------
+# TAB 5: KIỂM ĐỊNH CHẶT CHẼ (GRID SEARCH, WFO 18 THÁNG, LOOKAHEAD)
+# ------------------------------------------------------------
+df_grid_bb = pd.DataFrame()
+df_grid_rm = pd.DataFrame()
+wfo_res = None
+
+with tab5:
+    st.subheader("Kiểm định Tính Khoa học: Grid Search, Walk-Forward 18 tháng & Anti-Lookahead")
+    st.caption(
+        "Các phép kiểm định nặng được bật theo nhu cầu và tự động lưu cache — đảm bảo app luôn mở nhanh dưới vài giây."
+    )
+
+    c_k1, c_k2, c_k3 = st.columns(3)
+    with c_k1:
+        run_grid_44 = st.toggle("🧮 Quét Grid Search (32 BB+ADX + 12 RSI+MACD)", value=False, key="tg_grid44")
+    with c_k2:
+        run_wfo_18m = st.toggle("🔄 Chạy Walk-Forward 18 tháng (3 folds)", value=False, key="tg_wfo18")
+    with c_k3:
+        run_lookahead = st.toggle("🛡️ Chạy Kiểm thử Chống nhìn tương lai", value=False, key="tg_lookahead")
+
+    if not (run_grid_44 or run_wfo_18m or run_lookahead):
+        st.info(
+            "👉 **Tóm tắt nhanh kết quả kiểm định đã xác minh trong Notebook Bước 13** (bật các công tắc trên để chạy trực tiếp ngay tại chỗ):\n\n"
+            "- **Grid Search (min Sharpe Train & Valid):** `BB+ADX` chọn **`BB(20, 1.0), ADX ≥ 45, w_bb = 1.0`** *(không dính biên khoảng thử)*; `RSI+MACD` chọn **`RSI(14), MACD(12,26,9), w_rsi = 0.5`**.\n"
+            "- **Walk-Forward 18 tháng (`07/2022–12/2023`):** `BB+ADX MinVar` đạt **`+1.03%`** vs `VNINDEX` **`-10.32%`** *(thắng VNINDEX 2/3 kỳ; `RSI+MACD` đạt `+6.61%`)*.\n"
+            "- **Anti-Lookahead Test:** Nhiễu ngẫu nhiên toàn bộ giá & khối lượng sau `2021-12-30` → Top 5, tỷ trọng và đường vốn trước ngày cắt **bất biến 100%**."
+        )
+
+    if run_grid_44:
+        st.markdown("#### A. Kết quả chọn tham số Danh mục theo `min(Sharpe Training, Sharpe Validation)`")
+        best_bb, df_grid_bb, best_rm, df_grid_rm = cached_port_grid_search(
+            use_adjusted, commission, int(p_top_n), float(p_max_w), rf_annual
+        )
+        cg1, cg2 = st.columns(2)
+        with cg1:
+            st.success(f"**BB + ADX chọn:** `{best_bb}`")
+            st.dataframe(df_grid_bb.head(10).round(3), width="stretch", hide_index=True)
+        with cg2:
+            st.success(f"**RSI + MACD (thầy) chọn:** `{best_rm}`")
+            st.dataframe(df_grid_rm.head(10).round(3), width="stretch", hide_index=True)
+
+    if run_wfo_18m:
+        st.divider()
+        st.markdown("#### B. Walk-Forward 18 tháng ngoài mẫu (`07/2022 – 12/2023`, 3 giai đoạn nối tiếp)")
+        wfo_res = cached_port_wfo(use_adjusted, commission, int(p_top_n), float(p_max_w), rf_annual)
+        fig_wfo = go.Figure()
+        for lbl, clr, dsh in [
+            (eng.BB_LABEL, "#1E8449", "solid"),
+            (eng.RM_LABEL, "#D35400", "dashdot"),
+            (eng.VNI_LABEL, "#566573", "dash"),
+        ]:
+            eq = wfo_res["chained"][lbl] / eng.CASH * 100.0
+            fig_wfo.add_trace(go.Scatter(x=eq.index, y=eq, name=lbl, line=dict(color=clr, width=2.4, dash=dsh)))
+        fig_wfo.add_hline(y=100, line_dash="dot", line_color="#ABB2B9")
+        fig_wfo.update_layout(
+            title="Walk-Forward 18 tháng ngoài mẫu (Gốc = 100)",
+            xaxis_title="Ngày",
+            yaxis_title="Chỉ số vốn (Gốc=100)",
+            height=410,
+            margin=dict(l=20, r=20, t=45, b=20),
             hovermode="x unified",
+            template="plotly_white",
             legend=dict(orientation="h", yanchor="bottom", y=1.01),
         )
         st.plotly_chart(fig_wfo, width="stretch")
 
-        with st.expander("📋 Xem chi tiết từng Fold của Walk-Forward", expanded=False):
-            st.dataframe(wfo_folds_df.round(3), width="stretch", hide_index=True)
+        cw1, cw2 = st.columns(2)
+        with cw1:
+            st.markdown("**Lãi/Lỗ (%) từng giai đoạn Testing 6 tháng**")
+            st.dataframe(wfo_res["ret_df"].round(2), width="stretch")
+        with cw2:
+            st.markdown("**Tổng hợp nối liền 18 tháng ngoài mẫu**")
+            st.dataframe(wfo_res["summary_df"].round(2), width="stretch")
+        with st.expander("📋 Bộ tham số được chọn lại ở từng fold", expanded=False):
+            st.dataframe(wfo_res["cfg_df"], width="stretch", hide_index=True)
 
-    if run_multi_now:
+    if run_lookahead:
         st.divider()
-        st.markdown("#### B. Đối chứng chéo 5 mã đại diện trên HOSE (`ACB, FPT, VNM, HPG, SSI`)")
-        st.caption(
-            "ACB (Ngân hàng – tăng ổn định) • FPT (Công nghệ – tăng trưởng bền) • VNM (Tiêu dùng – đi ngang/giảm nhẹ) • "
-            "HPG (Thép – chu kỳ mạnh) • SSI (Chứng khoán – beta cao)."
-        )
-
-        multi_df = cached_multi_ticker(use_adjusted, commission, fitness, cash, rf_annual)
-
-        cm1, cm2 = st.columns(2)
-        with cm1:
-            fig_m_ret = go.Figure()
-            for col_name, lbl, clr in [
-                ("Test23 BB Opt Return [%]", "BB tối ưu", "#1E8449"),
-                ("Test23 BB(20/2) Return [%]", "BB mặc định (20/2)", "#8E44AD"),
-                ("Test23 B&H Return [%]", "Buy & Hold", "#566573"),
-            ]:
-                fig_m_ret.add_trace(
-                    go.Bar(
-                        x=multi_df["Mã"],
-                        y=multi_df[col_name],
-                        name=lbl,
-                        marker_color=clr,
-                        text=multi_df[col_name].map(lambda x: f"{x:+.1f}%"),
-                        textposition="outside",
-                    )
-                )
-            fig_m_ret.update_layout(
-                title="Testing 2023: Total Return (%) — 5 mã HOSE",
-                barmode="group",
-                height=400,
-                margin=dict(l=20, r=20, t=45, b=20),
-                template="plotly_white",
-                legend=dict(orientation="h", yanchor="bottom", y=1.01),
+        st.markdown("#### C. Kiểm thử Chống nhìn tương lai (Anti-Lookahead Noise Test)")
+        la = cached_anti_lookahead(use_adjusted, int(p_bb_w), float(p_bb_k), int(p_adx_thr), float(p_w_bb))
+        if la["passed"]:
+            st.success(
+                f"✅ **KIỂM THỬ ĐẠT 100%!** Làm nhiễu ngẫu nhiên toàn bộ giá & khối lượng sau ngày cắt **`{la['cut_date']}`** "
+                f"KHÔNG làm thay đổi bất kỳ mã Top 5, tỷ trọng (`{la['n_signal_days']}` ngày tín hiệu × 2 chiến lược) hay đường vốn nào trước ngày cắt."
             )
-            st.plotly_chart(fig_m_ret, width="stretch")
-
-        with cm2:
-            fig_m_dd = go.Figure()
-            for col_name, lbl, clr in [
-                ("Test23 BB Opt MaxDD [%]", "BB tối ưu", "#1E8449"),
-                ("Test23 BB(20/2) MaxDD [%]", "BB mặc định (20/2)", "#8E44AD"),
-                ("Test23 B&H MaxDD [%]", "Buy & Hold", "#C0392B"),
-            ]:
-                fig_m_dd.add_trace(
-                    go.Bar(
-                        x=multi_df["Mã"],
-                        y=multi_df[col_name],
-                        name=lbl,
-                        marker_color=clr,
-                        text=multi_df[col_name].map(lambda x: f"{x:.1f}%"),
-                        textposition="outside",
-                    )
-                )
-            fig_m_dd.update_layout(
-                title="Testing 2023: Max Drawdown (%) — 5 mã HOSE (gần 0% tốt hơn)",
-                barmode="group",
-                height=400,
-                margin=dict(l=20, r=20, t=45, b=20),
-                template="plotly_white",
-                legend=dict(orientation="h", yanchor="bottom", y=1.01),
-            )
-            st.plotly_chart(fig_m_dd, width="stretch")
-
-        avg_opt = multi_df["Test23 BB Opt Return [%]"].mean()
-        avg_def = multi_df["Test23 BB(20/2) Return [%]"].mean()
-        avg_bh = multi_df["Test23 B&H Return [%]"].mean()
-        n_lower_dd = int((multi_df["Test23 BB Opt MaxDD [%]"] > multi_df["Test23 B&H MaxDD [%]"]).sum())
-        st.success(
-            f"**Tổng hợp 5 mã trên Testing 2023:** Return TB của **Buy & Hold = {avg_bh:+.2f}%** vượt xa "
-            f"**BB tối ưu ({avg_opt:+.2f}%)** và **BB mặc định ({avg_def:+.2f}%)**; "
-            f"tuy nhiên **BB tối ưu giảm Max Drawdown ở {n_lower_dd}/{len(multi_df)} mã** so với Buy & Hold."
-        )
-        st.dataframe(multi_df.round(2), width="stretch", hide_index=True)
+        else:
+            st.error("❌ Phát hiện rò rỉ dữ liệu tương lai!")
 
 
 # ------------------------------------------------------------
-# TAB 6: KẾT LUẬN, GIẢ ĐỊNH & XUẤT BÁO CÁO EXCEL
+# TAB 6: ĐÁNH GIÁ HAI CHIỀU, HẠN CHẾ & XUẤT EXCEL
 # ------------------------------------------------------------
 with tab6:
-    st.subheader("Kết luận nghiên cứu, Giả định mô phỏng & Hướng cải tiến")
+    st.subheader("Đánh giá Hai chiều, Giả định Thực tế & Xuất Báo cáo Excel")
 
-    col_c1, col_c2 = st.columns(2)
-    with col_c1:
+    c_e1, c_e2 = st.columns(2)
+    with c_e1:
         st.markdown(
             """
-            ### 1. Trả lời câu hỏi *"Bollinger Bands có thắng Buy & Hold không?"*
-            1. **Về lợi nhuận tuyệt đối (`Total Return`):** Chiến lược BB thuần (*Mean Reversion*, bán ngay khi chạm dải trên)
-               **KHÔNG thắng Buy & Hold** trong thị trường có xu hướng tăng — thể hiện rõ trên cả `ACB` (Train, Test 2023, WFO)
-               lẫn toàn bộ `5/5` mã HOSE đối chứng năm 2023.
-            2. **Về kiểm soát rủi ro (`Max Drawdown`) & thị trường giảm:** Ưu điểm lớn nhất của BB là **hạ mạnh mức sụt giảm tài khoản**
-               (giảm MaxDD trên WFO và `5/5` mã năm 2023; hạn chế thua lỗ năm `2022` nhờ tỷ lệ nắm giữ tiền mặt cao).
-            3. **Về tối ưu tham số bằng Hyperopt:** Không tồn tại một bộ `(n, k)` cố định tối ưu cho mọi điều kiện thị trường
-               do hiện tượng **Regime Shift** (2020–2021 tăng nóng → 2022 giảm mạnh → 2023 hồi phục).
+            ### ✅ Điểm mạnh đã chứng minh bằng số liệu
+            1. **Đơn mã `ACB` (Testing 2023):** `BB tối ưu (24, 1.25)` đạt **Sharpe `1.76`**, **Sortino `3.49`**, MaxDD chỉ **`-5.88%`**
+               (so với Buy & Hold `-13.52%`); `BB + ADX (18, 1.25, ≥35)` nâng lợi nhuận lên **`+19.04%`** và giảm MaxDD năm 2022 từ `-28.99%` xuống `-16.93%`.
+            2. **Danh mục Top 5 (Testing 2023):** `BB+ADX Min Variance` đạt **`+21.66%`** (Sharpe `0.87`), vượt xa **`RSI+MACD` của thầy (`+12.10%`, Sharpe `0.55`)** và **`VNINDEX` (`+7.92%`, Sharpe `0.55`)**.
+            3. **Phòng thủ vượt trội khi thị trường sập (2022):** Danh mục chỉ lỗ **`-7.57%`** so với `VNINDEX` **`-34.18%`** (nhờ Minimum Variance + lọc ADX + cơ chế giữ tiền mặt).
+            4. **Kiểm soát Turnover hiệu quả:** Giữ mã đang chạy đến khi có tín hiệu bán giúp Turnover chỉ **`93%/tháng`** (so với **`156%/tháng`** của `RSI+MACD`), giảm đáng kể phí giao dịch.
+            5. **Walk-Forward 18 tháng (`07/2022–12/2023`):** Đạt **`+1.03%`** vs `VNINDEX` **`-10.32%`** *(thắng 2/3 kỳ)* và vượt qua kiểm thử Anti-Lookahead 100%.
             """
         )
 
-    with col_c2:
+    with c_e2:
         st.markdown(
             """
-            ### 2. Giả định, Hạn chế & Hướng cải tiến
-            * **Giả định mô phỏng:** Khớp lệnh tại giá mở cửa `t+1`, không trượt giá, phí cố định hai chiều (`0.15%`),
-              chưa tách riêng thuế bán `0.1%`, lãi suất phi rủi ro mặc định `RF = 0%`.
-            * **Hạn chế thị trường VN:** Chưa mô phỏng lô chẵn 100 cổ phiếu, chu kỳ thanh toán `T+2.5`, biên độ trần/sàn ±7% và thanh khoản.
-            * **Rủi ro mẫu nhỏ:** Số lệnh trên Testing mỏng (3–6 lệnh/năm); cần đọc đồng thời cùng WFO và đối chứng 5 mã.
-            * **Hướng phát triển tiếp theo:**
-              - Bán khi giá **cắt xuống lại từ trên dải trên** để khắc phục *Riding Upper Band*.
-              - Bổ sung **Stop-Loss** tránh "bắt dao rơi" ở cổ phiếu chu kỳ (`HPG`, `SSI`) hoặc suy giảm (`VNM`).
-              - Dùng **VNINDEX** làm bộ lọc xu hướng thị trường chung.
+            ### ⚠️ Điểm yếu, Hạn chế & Hướng cải tiến
+            1. **Đánh đổi rủi ro ở Danh mục:** `Max Drawdown` của danh mục Top 5 năm 2023 (`-27.94%`) sâu hơn `VNINDEX` (`-17.45%`) do tập trung vào tối đa 5 mã.
+            2. **Min Variance vs Chia đều:** Trong năm tăng 2023, `Min Variance` lãi kém hơn `Chia đều` (`+21.66%` vs `+29.73%`), đổi lại bảo vệ vốn tốt hơn hẳn năm sập 2022 (`-7.57%` vs `-25.74%`).
+            3. **Walk-Forward dài hạn:** `RSI+MACD` nhỉnh hơn ở WFO 18 tháng (`+6.61%` vs `+1.03%`), cho thấy lợi thế ngoài mẫu còn nhạy với chế độ thị trường.
+            4. **Hạn chế mô phỏng thị trường Việt Nam:**
+               - Chưa mô phỏng **lô chẵn 100 cổ phiếu**, chu kỳ thanh toán **`T+2.5`**, biên độ trần/sàn `±7%` và **thuế bán `0.1%`**.
+               - **Thiên lệch sống sót (`survivorship bias`):** rổ 99 mã lấy từ file hiện tại có thể thiếu mã đã hủy niêm yết.
+               - Cần kiểm định tiếp trên dữ liệu mới **2024–2025** trước khi áp dụng vốn thật.
             """
         )
 
     st.divider()
-    st.markdown("### 📥 Tải nhanh báo cáo Excel cho cấu hình hiện tại")
-    trades_all = pd.concat(
-        [
-            runs_sel[p]["stats"]["_trades"].assign(Kỳ=p)
-            for p in ["Training", "Validation", "Testing"]
-            if not runs_sel[p]["stats"]["_trades"].empty
-        ],
-        ignore_index=True,
-    ) if any(not runs_sel[p]["stats"]["_trades"].empty for p in ["Training", "Validation", "Testing"]) else pd.DataFrame()
+    st.markdown("### 📥 Tải file Excel tổng hợp kết quả (đồng bộ cấu hình đang chọn)")
+    sheets_to_export = {
+        "TongHop_DonMa": (b1_df, False),
+        "TongHop_DanhMuc_Top5": (port_summary_df, False),
+        "Weights_Testing": (port_logs[("Testing", eng.BB_LABEL)], False),
+        "Weights_Validation": (port_logs[("Validation", eng.BB_LABEL)], False),
+        "Weights_Full_2020_2023": (full_port_log, False),
+    }
+    if not df_grid_bb.empty:
+        sheets_to_export["Grid_BBADX_32"] = (df_grid_bb, False)
+        sheets_to_export["Grid_RSIMACD_12"] = (df_grid_rm, False)
+    if wfo_res is not None:
+        sheets_to_export["WFO_18M_Return"] = (wfo_res["ret_df"], True)
+        sheets_to_export["WFO_18M_Summary"] = (wfo_res["summary_df"], True)
 
-    excel_bytes = eng.build_excel_bytes(
-        {
-            "Summary_3_Periods": (summary_df, False),
-            "Trades": (trades_all, False),
-            "Valid_Candidates": (valid_cands_df, False),
-            "Fee_Sensitivity": (fee_df, False),
-            "Param_Sensitivity": (sens_df, False),
-            "WFO_Folds": (wfo_folds_df, False),
-            "Multi_Ticker_5": (multi_df, False),
-        }
-    )
+    excel_bytes = eng.build_excel_bytes(sheets_to_export)
     st.download_button(
-        label=f"⬇️ Tải file Excel kết quả ({ticker}_BB_{sel_window}_{sel_std:g}.xlsx)",
+        label=f"⬇️ Tải báo cáo Excel (BB_ADX_Top{p_top_n}_HOSE.xlsx)",
         data=excel_bytes,
-        file_name=f"BB_backtest_{ticker}_{sel_window}_{sel_std:g}.xlsx",
+        file_name=f"BB_ADX_Top{p_top_n}_HOSE.xlsx",
         mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         type="primary",
     )
